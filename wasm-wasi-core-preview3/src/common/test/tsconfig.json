@@ -1,0 +1,37 @@
+{
+    "compilerOptions": {
+        "types": [
+            "mocha",
+            "node"
+        ],
+        "module": "ESNext",
+        "moduleResolution": "Bundler",
+        "target": "es2024",
+        "lib": [
+            "webworker",
+            "es2024"
+        ],
+        "rootDir": ".",
+        "strict": true,
+        "noImplicitAny": true,
+        "noImplicitReturns": true,
+        "noImplicitThis": true,
+        "declaration": true,
+        "stripInternal": true,
+        "sourceMap": true,
+        "declarationMap": true,
+        "noUnusedLocals": true,
+        "noUnusedParameters": true,
+        "outDir": "../../../lib/common/test",
+        "tsBuildInfoFile": "../../../lib/common/test/compile.tsbuildInfo",
+        "incremental": true
+    },
+    "include": [
+        "."
+    ],
+    "references": [
+        {
+            "path": "../tsconfig.json"
+        }
+    ]
+}

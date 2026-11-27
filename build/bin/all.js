@@ -26,6 +26,7 @@ const folders = [
 	'wasm-wasi-core',
 	'wasm-wasi-lsp',
 	'webshell',
+	'wasm-wasi-core-preview3',
 	'tools',
 	'testbeds'
 ];

@@ -30,6 +30,9 @@
             "path": "./wasm-wasi-core/tsconfig.json"
         },
         {
+            "path": "./wasm-wasi-core-preview3/tsconfig.json"
+        },
+        {
             "path": "./wasm-wasi/tsconfig.json"
         },
         {
