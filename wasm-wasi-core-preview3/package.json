@@ -14,7 +14,7 @@
 		}
 	},
 	"dependencies": {
-		"@bytecodealliance/preview2-shim": "0.31.1",
+		"@bytecodealliance/preview2-shim": "0.32.0",
 		"@bytecodealliance/preview3-shim": "0.14.1"
 	},
 	"scripts": {

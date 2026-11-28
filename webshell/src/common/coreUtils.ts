@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import { ExtensionContext, Uri, workspace } from 'vscode';
 
-import type { Stdio } from '@vscode/wasm-wasi/v1';
+import type { Stdio, WasmPseudoterminal } from '@vscode/wasm-wasi/v1';
 
 import RAL from './ral';
 import { HandlerTarget } from './types';
@@ -52,17 +52,31 @@ const COMMANDS: Record<string, { filesystem: boolean; addCwd: boolean }> = {
 	wc: { filesystem: true, addCwd: false }
 };
 
+/** Commands that fall back to reading stdin when given no file operand (standard Unix convention). */
+const STDIN_CAPABLE = new Set(['basenc', 'cat', 'comm', 'expand', 'head', 'tail', 'unexpand', 'wc']);
+
 /**
  * Runs the Webshell's coreutils as a wasip3 component through
  * `@vscode/wasm-wasi-core-preview3`.
  *
- * Stdin is not supported yet. `WasmPseudoterminal` only exposes an async
- * `read`, but this package's Preview 3 runtime needs a synchronous
- * `blockingRead`. It mirrors a whole workspace subtree into memory up
- * front instead (see `AsyncDirectoryFilesystemAdapter`), rather than
- * bridging each guest read to an async host call. Commands that fall
- * back to reading stdin when given no file argument (e.g. `cat`, `wc`)
- * see immediate EOF instead of blocking on terminal input.
+ * `createWasiPreview3ImportScope`'s `stdin.blockingRead` is declared as
+ * synchronous, but its real caller (preview3-shim's `pull()`) awaits it.
+ * An async function reading from `WasmPseudoterminal.readline()` works
+ * correctly as a result. It never starves the event loop a pending
+ * stdout write needs to deliver its bytes.
+ *
+ * An earlier version of this file bridged stdin with a thread-blocking
+ * `Atomics.wait` instead, to satisfy what looked like a hard synchronous
+ * contract. That stalled writes until the next read resolved. See
+ * `.agents/` for the full writeup.
+ *
+ * Known limitations, inherited from `WasmPseudoterminal`'s API rather than
+ * fixable here:
+ * - `readline()` resolving with `''` is ambiguous between "stdin is closed"
+ *   and "the user pressed Enter on an empty line" - both are treated as EOF.
+ * - Pressing Ctrl+D while a read is pending with nothing typed can hang in
+ *   `WasmPseudoterminalImpl` (a `wasm-wasi-core` bug); Ctrl+C is a reliable
+ *   fallback here to unblock a stuck read.
  */
 export class CoreUtils {
 
@@ -103,9 +117,9 @@ export class CoreUtils {
 			await import('@vscode/wasm-wasi-core-preview3');
 
 		let newArgs = args;
+		let fileFound = false;
 		if (needsFilesystem) {
 			const path = RAL().path;
-			let fileFound = false;
 			newArgs = args.map(arg => {
 				if (arg.startsWith('-')) {
 					return arg;
@@ -119,14 +133,6 @@ export class CoreUtils {
 		}
 		newArgs = [command, ...newArgs];
 
-		const write = (sink: 'out' | 'err') => (buffer: Uint8Array): void => {
-			const descriptor = stdio[sink];
-			if (descriptor === undefined || descriptor.kind !== 'terminal') {
-				return;
-			}
-			void descriptor.terminal.write(buffer);
-		};
-
 		const preopens: Record<string, AsyncDirectoryCapability> = {};
 		if (needsFilesystem) {
 			const workspaceFolder = workspace.workspaceFolders?.[0];
@@ -134,6 +140,9 @@ export class CoreUtils {
 				preopens[WORKSPACE_MOUNT_POINT] = await loadAsyncDirectoryCapability(new VscodeDirectoryHandle(workspaceFolder.uri));
 			}
 		}
+
+		const stdioIn = stdio.in;
+		const terminal = STDIN_CAPABLE.has(command) && !fileFound && stdioIn?.kind === 'terminal' ? stdioIn.terminal : undefined;
 
 		const component = await this.getCoreUtils();
 		return runPreview3Command(
@@ -143,16 +152,15 @@ export class CoreUtils {
 				cli: {
 					arguments: newArgs,
 					environment: {},
-					// Deliberately not `cwd`: when a component's initial cwd
-					// exactly equals a preopen's mount name, path resolution
-					// breaks even for absolute paths under it. We already
-					// resolve relative arguments to absolute ones above, so
-					// the guest never needs its own cwd for that.
+					// Deliberately not the shell's cwd. When a component's initial
+					// cwd exactly equals a preopen's mount name, path resolution
+					// breaks even for absolute paths under it. We already resolve
+					// relative arguments to absolute ones above, so the guest
+					// never needs its own cwd for that.
 					initialCwd: '/',
-					// No stdin support yet - see the class comment.
-					stdin: { blockingRead: () => new Uint8Array() },
-					stdout: { write: write('out') },
-					stderr: { write: write('err') }
+					stdin: { blockingRead: terminal !== undefined ? readlineFrom(terminal) : () => new Uint8Array() },
+					stdout: { write: writeTo(stdio, 'out') },
+					stderr: { write: writeTo(stdio, 'err') }
 				},
 				filesystem: {
 					adapter: new AsyncDirectoryFilesystemAdapter(),
@@ -161,4 +169,40 @@ export class CoreUtils {
 			})
 		);
 	}
+}
+
+function writeTo(stdio: Stdio, sink: 'out' | 'err'): (buffer: Uint8Array) => void {
+	return (buffer: Uint8Array): void => {
+		const descriptor = stdio[sink];
+		if (descriptor === undefined || descriptor.kind !== 'terminal') {
+			return;
+		}
+		void descriptor.terminal.write(buffer);
+	};
+}
+
+/** A `blockingRead` that reads one line at a time from a real terminal. */
+function readlineFrom(terminal: WasmPseudoterminal): () => Promise<Uint8Array> {
+	return async () => {
+		// WasmPseudoterminalImpl's readline() already resolves on Ctrl+C, but
+		// treats it as submitting an empty line rather than ending input.
+		// Racing our own listener lets Ctrl+C end input instead. That also
+		// gives a reliable fallback to unblock a stuck read - see the class
+		// comment's note on Ctrl+D handling.
+		let ctrlCSubscription: { dispose(): void } | undefined;
+		const ctrlC = new Promise<string>(resolve => {
+			ctrlCSubscription = terminal.onDidCtrlC(() => resolve(''));
+		});
+		const line = await Promise.race([terminal.readline(), ctrlC]);
+		ctrlCSubscription?.dispose();
+		if (line === '') {
+			throw { tag: 'closed' };
+		}
+		// WasmPseudoterminalImpl.readline() inconsistently includes the
+		// trailing newline. It depends on whether the line was already
+		// buffered, or the read was still pending when Enter was pressed.
+		// Normalize rather than always appending one - that would double it.
+		const normalized = line.endsWith('\n') ? line : `${line}\n`;
+		return new TextEncoder().encode(normalized);
+	};
 }

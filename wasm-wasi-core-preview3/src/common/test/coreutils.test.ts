@@ -92,6 +92,70 @@ describe('Webshell coreutils (wasip3)', () => {
 		assert.equal(listing.stdout, 'hello.txt\n');
 	});
 
+	it('delivers stdin lines in order through an async blockingRead, even when reads are slow', async () => {
+		// Regression test: blockingRead's declared type is synchronous, but
+		// its caller (preview3-shim's `pull()`) actually awaits it. An async
+		// function works as a result. Unlike a thread-blocking Atomics.wait
+		// bridge, it doesn't starve the microtask queue a pending stdout
+		// write needs to deliver its bytes. Without this, writing "hello"
+		// would stall until the *second* blockingRead call resolves (see
+		// .agents/ for the full writeup). This test asserts it doesn't, by
+		// recording when each read starts versus when output arrives.
+		const component = await import(componentPath) as Preview3ComponentFactory<Record<string, unknown>>;
+		const lines = ['hello', 'world'];
+		const events: string[] = [];
+		let stdout = '';
+		const scope = createWasiPreview3ImportScope({
+			cli: {
+				arguments: ['cat'],
+				environment: {},
+				initialCwd: '/',
+				stdin: {
+					blockingRead: async () => {
+						const next = lines.shift();
+						const label = next ?? 'eof';
+						events.push(`read-start:${label}`);
+						await new Promise(resolve => setTimeout(resolve, 20));
+						events.push(`read-end:${label}`);
+						if (next === undefined) {
+							throw { tag: 'closed' };
+						}
+						return new TextEncoder().encode(`${next}\n`);
+					}
+				},
+				stdout: {
+					write: (buffer: Uint8Array) => {
+						const text = Buffer.from(buffer).toString('utf8');
+						events.push(`write:${JSON.stringify(text)}`);
+						stdout += text;
+					}
+				},
+				stderr: { write: () => undefined }
+			},
+			filesystem: { adapter: new InMemoryFilesystemAdapter(), preopens: {} }
+		});
+
+		const exitCode = await runPreview3Command(
+			component,
+			(name: string) => WebAssembly.compile(fs.readFileSync(path.join(wasmDir, name))),
+			() => scope
+		);
+
+		assert.equal(exitCode, 0);
+		assert.equal(stdout, 'hello\nworld\n');
+		// The tail of "hello\n" (its last write, before "world" has even
+		// been typed) must arrive before the second read *resolves*. It
+		// can't have stalled waiting on that read's 20ms delay to elapse.
+		// It's fine, and expected, for it to arrive after the second read
+		// *starts*: dispatching a new blockingRead call doesn't block
+		// anything the way waiting for it to resolve would.
+		const secondReadEndIndex = events.indexOf('read-end:world');
+		const lastHelloWriteIndex = events.lastIndexOf('write:"o\\n"');
+		assert.ok(secondReadEndIndex >= 0, `expected a second read; events: ${events.join(', ')}`);
+		assert.ok(lastHelloWriteIndex >= 0, `expected "o\\n" to be written; events: ${events.join(', ')}`);
+		assert.ok(lastHelloWriteIndex < secondReadEndIndex, `"hello"'s tail write happened after the second read resolved; events: ${events.join(', ')}`);
+	});
+
 	it('round-trips writes through an AsyncDirectoryFilesystemAdapter host', async () => {
 		const host = new FakeDirectory();
 		await host.writeFile('hello.txt', new TextEncoder().encode('hi from fs\n'));

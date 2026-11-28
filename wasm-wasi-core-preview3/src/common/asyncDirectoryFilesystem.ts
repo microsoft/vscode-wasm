@@ -44,6 +44,11 @@ async function readEntries(handle: AsyncDirectoryHandle): Promise<Record<string,
 	return dir;
 }
 
+/** Persist an in-memory tree (as mirrored by `loadAsyncDirectoryCapability`, possibly mutated since) back to a host directory. */
+export async function writeAsyncDirectoryTree(handle: AsyncDirectoryHandle, data: FileData): Promise<void> {
+	await writeEntries(handle, data.dir ?? {});
+}
+
 async function writeEntries(handle: AsyncDirectoryHandle, dir: Record<string, FileDataEntry>): Promise<void> {
 	const seen = new Set(Object.keys(dir));
 	for (const entry of await handle.list()) {
@@ -93,7 +98,7 @@ export class AsyncDirectoryFilesystemAdapter implements BrowserFilesystemAdapter
 
 	/** Persist every loaded root back to its host directory. */
 	async flush(): Promise<void> {
-		await Promise.all(this.#roots.map(root => writeEntries(root.handle, root.data.dir ?? {})));
+		await Promise.all(this.#roots.map(root => writeAsyncDirectoryTree(root.handle, root.data)));
 	}
 
 	async dispose(): Promise<void> {

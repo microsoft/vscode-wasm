@@ -54,11 +54,11 @@ and mutations persist back to the host on `dispose()`. The Webshell's own
 `VscodeDirectoryHandle` (`webshell/src/common/wasip3Filesystem.ts`)
 implements that interface against `vscode.workspace.fs`.
 
-Stdin still isn't wired up for the Webshell: `WasmPseudoterminal` only
-exposes an async `read`, while `AsyncDirectoryFilesystemAdapter`'s
-load-once-and-flush-on-dispose model assumes a synchronous `blockingRead`.
-Commands that fall back to reading stdin when given no file argument (e.g.
-`cat`, `wc`) see immediate EOF instead of blocking on terminal input.
+Stdin works too: `createWasiPreview3ImportScope`'s `stdin.blockingRead` is
+declared as synchronous, but its real caller (preview3-shim's `pull()`)
+awaits it. An async function reading from a real input source works
+correctly as a result - the Webshell uses one backed by
+`WasmPseudoterminal.readline()` - with no thread-blocking bridge required.
 
 Running the package's own test suite needs two things: Node's
 `--experimental-wasm-jspi` flag, and a loader that resolves

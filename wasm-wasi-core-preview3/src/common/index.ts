@@ -1,13 +1,18 @@
 import { cli as cliShim, clocks, filesystem as filesystemShim, http, random, sockets } from '@bytecodealliance/preview3-shim';
 import { cli as cliCompatShim, io as ioCompatShim, random as randomCompatShim } from '@bytecodealliance/preview2-shim';
 import type { BrowserCliConfig } from '@bytecodealliance/preview2-shim/cli';
+import type { OutputStreamHandler } from '@bytecodealliance/preview2-shim/io';
 import type { BrowserFilesystemConfig } from '@bytecodealliance/preview3-shim/filesystem';
 
-export { AsyncDirectoryFilesystemAdapter, loadAsyncDirectoryCapability } from './asyncDirectoryFilesystem.js';
+export { AsyncDirectoryFilesystemAdapter, loadAsyncDirectoryCapability, writeAsyncDirectoryTree } from './asyncDirectoryFilesystem.js';
 export type { AsyncDirectoryCapability, AsyncDirectoryEntry, AsyncDirectoryHandle } from './asyncDirectoryFilesystem.js';
 
 export type CoreModuleLoader = (path: string) => WebAssembly.Module | Promise<WebAssembly.Module>;
-export type Preview3CliConfig = Omit<BrowserCliConfig, 'stdin' | 'stdout' | 'stderr'> & Required<Pick<BrowserCliConfig, 'stdin' | 'stdout' | 'stderr'>>;
+export type Preview3CliConfig = Omit<BrowserCliConfig, 'stdin' | 'stdout' | 'stderr'> & {
+	stdin: { blockingRead(len: bigint): Uint8Array | Promise<Uint8Array> };
+	stdout: OutputStreamHandler;
+	stderr: OutputStreamHandler;
+};
 
 export interface Preview3CommandExports {
 	run: {
@@ -38,7 +43,12 @@ export function createWasiPreview3ImportScope<TCapability>(
 	cliShim._setArgs(options.cli.arguments ?? []);
 	cliShim._setEnv(options.cli.environment ?? {});
 	cliShim._setCwd(options.cli.initialCwd ?? '/');
-	cliShim._setStdin(options.cli.stdin);
+	// preview3-shim's own types declare a synchronous blockingRead. Its real
+	// caller (`readableFromPreview2Input`'s `pull()`) awaits it, so a
+	// Promise-returning handler also works at runtime. That lets a host
+	// bridge to a real async source directly, with no `Atomics.wait`
+	// thread-blocking needed to satisfy the declared sync contract.
+	cliShim._setStdin(options.cli.stdin as unknown as NonNullable<BrowserCliConfig['stdin']>);
 	cliShim._setStdout(options.cli.stdout);
 	cliShim._setStderr(options.cli.stderr);
 	const fs = filesystemShim.createFilesystem(options.filesystem);
