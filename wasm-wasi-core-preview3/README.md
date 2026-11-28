@@ -23,12 +23,28 @@ filesystem, random, socket, and HTTP imports. Hosts provide the CLI streams
 and filesystem adapter, so workspace access and persistence remain the host's
 responsibility.
 
-JCO's current Preview 3 async lowering has known code-generation issues. A
-Rust Preview 3 hello-world binary transpiles, but its generated stdout path
-fails at runtime (`FutureReadableEnd` is undefined); see
-[bytecodealliance/jco#1898](https://github.com/bytecodealliance/jco/issues/1898).
-This prototype is therefore not yet ready to replace the Webshell runtime.
+[bytecodealliance/jco#1898](https://github.com/bytecodealliance/jco/issues/1898)
+tracked codegen bugs in JCO's Preview 3 async lowering, including a crash on
+the generated stdout path. It closed in jco 1.30.0; `jco@1.42.0` transpiles
+and runs a Rust Preview 3 hello-world binary end to end. `src/common/test/
+smoke.test.ts` builds and runs such a binary against this package's runtime;
+see `test/fixtures/build.sh`.
 
-The existing Webshell still runs its Preview 1 coreutils binary. Connecting
-this prototype to the Webshell requires a browser-compatible adapter for VS
-Code's asynchronous workspace filesystem API.
+One related runtime detail: a component's `run` export can resolve before
+the host finishes draining stdout/stderr writes the component didn't await.
+`createWasiPreview3ImportScope`'s `dispose()` now calls the CLI shim's
+`_shutdown()` before the filesystem adapter disposes, so `runPreview3Command`
+callers don't need to handle this themselves.
+
+The provided coreutils fork still fails its Preview 3 build before producing
+a binary: its filesystem helpers do not yet handle `target_env = "p3"`. That,
+and a browser-compatible adapter for VS Code's asynchronous workspace
+filesystem API, remain the work needed to connect this prototype to the
+Webshell, which still runs its Preview 1 coreutils binary.
+
+Running the package's own test suite needs two things: Node's
+`--experimental-wasm-jspi` flag, and a loader that resolves
+`@bytecodealliance/preview2-shim`/`preview3-shim` to their browser build.
+Plain Node always wins their `"node"` export condition otherwise, which
+lacks the stream/filesystem adapters this package needs. `npm test` already
+sets up both.

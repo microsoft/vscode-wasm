@@ -23,6 +23,6 @@
 		"watch": "tsc -b tsconfig.json -w",
 		"clean": "rimraf lib",
 		"lint": "eslint src",
-		"test": "npm run compile && mocha lib/common/test/*.test.js"
+		"test": "npm run compile && mocha --node-option import=./src/common/test/fixtures/browser-conditions-loader.mjs --node-option experimental-wasm-jspi lib/common/test/*.test.js"
 	}
 }

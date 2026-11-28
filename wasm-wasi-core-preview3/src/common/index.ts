@@ -94,7 +94,12 @@ export function createWasiPreview3ImportScope<TCapability>(
 
 	return {
 		imports: versionedImports,
-		dispose: () => fs.dispose()
+		// Drain any stdout/stderr writes the component started but didn't await;
+		// without this, bytes written just before exit can be lost.
+		dispose: async () => {
+			await cliShim._shutdown();
+			await fs.dispose();
+		}
 	};
 }
 
