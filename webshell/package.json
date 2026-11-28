@@ -40,18 +40,20 @@
 		]
 	},
 	"dependencies": {
-		"@vscode/wasm-wasi": "0.13.0-pre.1"
+		"@vscode/wasm-wasi": "0.13.0-pre.1",
+		"@vscode/wasm-wasi-core-preview3": "0.1.0"
 	},
 	"devDependencies": {
 		"@types/vscode": "1.88.0"
 	},
 	"scripts": {
-		"vscode:prepublish": "git clean -xfd . && npm install && npm run compile && npm run lint && npm run esbuild",
+		"vscode:prepublish": "git clean -xfd . && npm install && npm run compile && npm run lint && npm run build:coreutils && npm run esbuild",
 		"build": "npm run compile",
 		"compile": "tsc -b tsconfig.json",
 		"watch": "tsc -b tsconfig.json -w",
 		"clean": "rimraf lib && rimraf dist",
 		"lint": "eslint src",
-		"esbuild": "node ./bin/esbuild.js"
+		"esbuild": "node ./bin/esbuild.js",
+		"build:coreutils": "bash ./bin/build-coreutils-preview3.sh"
 	}
 }

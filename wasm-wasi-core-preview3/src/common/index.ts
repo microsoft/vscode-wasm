@@ -3,6 +3,9 @@ import { cli as cliCompatShim, io as ioCompatShim, random as randomCompatShim } 
 import type { BrowserCliConfig } from '@bytecodealliance/preview2-shim/cli';
 import type { BrowserFilesystemConfig } from '@bytecodealliance/preview3-shim/filesystem';
 
+export { AsyncDirectoryFilesystemAdapter, loadAsyncDirectoryCapability } from './asyncDirectoryFilesystem.js';
+export type { AsyncDirectoryCapability, AsyncDirectoryEntry, AsyncDirectoryHandle } from './asyncDirectoryFilesystem.js';
+
 export type CoreModuleLoader = (path: string) => WebAssembly.Module | Promise<WebAssembly.Module>;
 export type Preview3CliConfig = Omit<BrowserCliConfig, 'stdin' | 'stdout' | 'stderr'> & Required<Pick<BrowserCliConfig, 'stdin' | 'stdout' | 'stderr'>>;
 

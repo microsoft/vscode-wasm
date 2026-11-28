@@ -43,11 +43,22 @@ to the same unversioned import name as their 0.3 counterpart.
 `createWasiPreview3ImportScope` merges both shapes into one object for each
 colliding name, rather than supplying only the 0.3 one.
 
-What's left to connect this prototype to the Webshell, which still runs its
-Preview 1 coreutils binary: a browser-compatible adapter for VS Code's
-asynchronous workspace filesystem API (`BrowserFilesystemAdapter`), and
-wiring `runPreview3Command` into the command-handler path currently backed
-by `@vscode/wasm-wasi/v1`.
+The Webshell's coreutils command handlers (`webshell/src/common/coreUtils.ts`)
+now run entirely on this runtime; there's no Preview 1 coreutils path left.
+`AsyncDirectoryFilesystemAdapter` (`src/common/asyncDirectoryFilesystem.ts`)
+is the browser-filesystem-adapter piece that made this possible. It mirrors
+a whole subtree from an asynchronous host directory (an `AsyncDirectoryHandle`
+- OPFS, VS Code's workspace fs, or similar) into memory once. Every guest
+`Descriptor` op then runs synchronously against `InMemoryFilesystemAdapter`,
+and mutations persist back to the host on `dispose()`. The Webshell's own
+`VscodeDirectoryHandle` (`webshell/src/common/wasip3Filesystem.ts`)
+implements that interface against `vscode.workspace.fs`.
+
+Stdin still isn't wired up for the Webshell: `WasmPseudoterminal` only
+exposes an async `read`, while `AsyncDirectoryFilesystemAdapter`'s
+load-once-and-flush-on-dispose model assumes a synchronous `blockingRead`.
+Commands that fall back to reading stdin when given no file argument (e.g.
+`cat`, `wc`) see immediate EOF instead of blocking on terminal input.
 
 Running the package's own test suite needs two things: Node's
 `--experimental-wasm-jspi` flag, and a loader that resolves
