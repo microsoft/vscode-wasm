@@ -12,10 +12,6 @@ npx @bytecodealliance/jco transpile target/wasm32-wasip3/debug/coreutils.wasm \
   --instantiation async --out-dir wasm/coreutils-preview3
 ```
 
-The provided coreutils fork currently fails its Preview 3 build before
-producing a binary: its filesystem helpers do not yet handle `target_env =
-"p3"`.
-
 `runPreview3Command` creates a fresh component instance for each command,
 returns its exit code, and disposes the import scope when execution ends.
 `createWasiPreview3ImportScope` supplies the standard Preview 3 CLI, clock,
@@ -36,11 +32,22 @@ the host finishes draining stdout/stderr writes the component didn't await.
 `_shutdown()` before the filesystem adapter disposes, so `runPreview3Command`
 callers don't need to handle this themselves.
 
-The provided coreutils fork still fails its Preview 3 build before producing
-a binary: its filesystem helpers do not yet handle `target_env = "p3"`. That,
-and a browser-compatible adapter for VS Code's asynchronous workspace
-filesystem API, remain the work needed to connect this prototype to the
-Webshell, which still runs its Preview 1 coreutils binary.
+The Webshell's coreutils fork now builds for `wasm32-wasip3` and runs end to
+end against this runtime, including through the filesystem adapter. See
+`src/common/test/coreutils.test.ts`; build its fixture first with
+`test/fixtures/build-coreutils.sh`. That binary mixes wasi 0.3 imports with
+wasi 0.2 compat ones (`wasi:cli/stderr`, `wasi:io/error`, `wasi:io/streams`,
+`wasi:random/random`). Some crates in its dependency graph (e.g. `getrandom`)
+haven't migrated to 0.3 yet. Within one core module, both versions collapse
+to the same unversioned import name as their 0.3 counterpart.
+`createWasiPreview3ImportScope` merges both shapes into one object for each
+colliding name, rather than supplying only the 0.3 one.
+
+What's left to connect this prototype to the Webshell, which still runs its
+Preview 1 coreutils binary: a browser-compatible adapter for VS Code's
+asynchronous workspace filesystem API (`BrowserFilesystemAdapter`), and
+wiring `runPreview3Command` into the command-handler path currently backed
+by `@vscode/wasm-wasi/v1`.
 
 Running the package's own test suite needs two things: Node's
 `--experimental-wasm-jspi` flag, and a loader that resolves

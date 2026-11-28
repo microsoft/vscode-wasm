@@ -1,4 +1,5 @@
 import { cli as cliShim, clocks, filesystem as filesystemShim, http, random, sockets } from '@bytecodealliance/preview3-shim';
+import { cli as cliCompatShim, io as ioCompatShim, random as randomCompatShim } from '@bytecodealliance/preview2-shim';
 import type { BrowserCliConfig } from '@bytecodealliance/preview2-shim/cli';
 import type { BrowserFilesystemConfig } from '@bytecodealliance/preview3-shim/filesystem';
 
@@ -38,10 +39,18 @@ export function createWasiPreview3ImportScope<TCapability>(
 	cliShim._setStdout(options.cli.stdout);
 	cliShim._setStderr(options.cli.stderr);
 	const fs = filesystemShim.createFilesystem(options.filesystem);
+	// Some wasip3 toolchains (e.g. getrandom, and wasi-libc's stderr path)
+	// still lower to wasi 0.2 interfaces rather than their 0.3 equivalents.
+	// Within one core module, both versions collapse to the same unversioned
+	// import name. The merged object below must expose both shapes.
+	// cliShim's stderr setters above already target the preview2-shim
+	// singletons cliCompatShim reads from.
+	const stderr = { ...cliShim.stderr, ...cliCompatShim.stderr };
+	const randomRandom = { ...random.random, ...randomCompatShim.random };
 	const imports = {
 		'wasi:cli/environment': cliShim.environment,
 		'wasi:cli/exit': cliShim.exit,
-		'wasi:cli/stderr': cliShim.stderr,
+		'wasi:cli/stderr': stderr,
 		'wasi:cli/stdin': cliShim.stdin,
 		'wasi:cli/stdout': cliShim.stdout,
 		'wasi:cli/terminal-input': cliShim.terminalInput,
@@ -58,9 +67,11 @@ export function createWasiPreview3ImportScope<TCapability>(
 		'wasi:http/client': http.client,
 		'wasi:http/handler': http.handler,
 		'wasi:http/types': http.types,
+		'wasi:io/error': ioCompatShim.error,
+		'wasi:io/streams': ioCompatShim.streams,
 		'wasi:random/insecure-seed': random.insecureSeed,
 		'wasi:random/insecure': random.insecure,
-		'wasi:random/random': random.random,
+		'wasi:random/random': randomRandom,
 		'wasi:sockets/ip-name-lookup': sockets.ipNameLookup,
 		'wasi:sockets/types': sockets.types,
 	};
@@ -68,7 +79,8 @@ export function createWasiPreview3ImportScope<TCapability>(
 	const versionedImports = Object.assign(imports, {
 		'wasi:cli/environment@0.3.0': imports['wasi:cli/environment'],
 		'wasi:cli/exit@0.3.0': imports['wasi:cli/exit'],
-		'wasi:cli/stderr@0.3.0': imports['wasi:cli/stderr'],
+		'wasi:cli/stderr@0.3.0': cliShim.stderr,
+		'wasi:cli/stderr@0.2.12': cliCompatShim.stderr,
 		'wasi:cli/stdin@0.3.0': imports['wasi:cli/stdin'],
 		'wasi:cli/stdout@0.3.0': imports['wasi:cli/stdout'],
 		'wasi:cli/terminal-input@0.3.0': imports['wasi:cli/terminal-input'],
@@ -85,9 +97,12 @@ export function createWasiPreview3ImportScope<TCapability>(
 		'wasi:http/client@0.3.0': imports['wasi:http/client'],
 		'wasi:http/handler@0.3.0': imports['wasi:http/handler'],
 		'wasi:http/types@0.3.0': imports['wasi:http/types'],
+		'wasi:io/error@0.2.12': ioCompatShim.error,
+		'wasi:io/streams@0.2.12': ioCompatShim.streams,
 		'wasi:random/insecure-seed@0.3.0': imports['wasi:random/insecure-seed'],
 		'wasi:random/insecure@0.3.0': imports['wasi:random/insecure'],
-		'wasi:random/random@0.3.0': imports['wasi:random/random'],
+		'wasi:random/random@0.3.0': random.random,
+		'wasi:random/random@0.2.12': randomCompatShim.random,
 		'wasi:sockets/ip-name-lookup@0.3.0': imports['wasi:sockets/ip-name-lookup'],
 		'wasi:sockets/types@0.3.0': imports['wasi:sockets/types'],
 	});
