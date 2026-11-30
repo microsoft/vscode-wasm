@@ -94,4 +94,35 @@ describe('WASI Preview 3 runtime', () => {
 		await Promise.all([first, second]);
 		assert.deepEqual(events, ['scope-first', 'run-first-start', 'run-first-end', 'scope-second', 'run-second']);
 	});
+
+	it('frees the queue when a hung command is aborted and rejects commands cancelled while queued', async () => {
+		const loader = async () => new WebAssembly.Module(new Uint8Array());
+		const never: Preview3ComponentFactory<object> = {
+			instantiate: async () => ({ run: { run: () => new Promise<void>(() => undefined) } })
+		};
+		const quick: Preview3ComponentFactory<object> = {
+			instantiate: async () => ({ run: { run: async () => undefined } })
+		};
+		const scope = () => ({ imports: {}, dispose: () => undefined });
+		const hung = new AbortController();
+		const first = runPreview3Command(never, loader, scope, { signal: hung.signal });
+		const cancelled = new AbortController();
+		const second = runPreview3Command(quick, loader, scope, { signal: cancelled.signal });
+		cancelled.abort();
+		await assert.rejects(second);
+		const third = runPreview3Command(quick, loader, scope);
+		hung.abort();
+		await assert.rejects(first);
+		assert.equal(await third, 0);
+	}).timeout(10000);
+
+	it('reports a failed dispose when the command itself succeeded', async () => {
+		const factory: Preview3ComponentFactory<object> = {
+			instantiate: async () => ({ run: { run: async () => undefined } })
+		};
+		await assert.rejects(runPreview3Command(factory, async () => new WebAssembly.Module(new Uint8Array()), () => ({
+			imports: {},
+			dispose: () => { throw new Error('flush failed'); }
+		})), /flush failed/);
+	});
 });

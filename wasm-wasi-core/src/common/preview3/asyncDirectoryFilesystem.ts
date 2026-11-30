@@ -24,9 +24,46 @@ export interface AsyncDirectoryHandle {
 	remove(name: string, options: { recursive: boolean }): Promise<void>;
 }
 
+type SnapshotEntry = { readonly dir: SnapshotDir } | { readonly hash: number; readonly length: number };
+type SnapshotDir = Map<string, SnapshotEntry>;
+
 export interface AsyncDirectoryCapability {
 	handle: AsyncDirectoryHandle;
 	data: FileData;
+	/** What was read from the host, so `flush` writes back only what the guest changed. */
+	snapshot: SnapshotDir;
+}
+
+function fingerprint(bytes: Uint8Array): { hash: number; length: number } {
+	let hash = 0x811c9dc5;
+	for (let i = 0; i < bytes.length; i++) {
+		hash = Math.imul(hash ^ bytes[i], 0x01000193) >>> 0;
+	}
+	return { hash, length: bytes.length };
+}
+
+const MAX_CONCURRENT_READS = 32;
+let activeReads = 0;
+const readWaiters: (() => void)[] = [];
+
+async function limitedReadFile(handle: AsyncDirectoryHandle, name: string): Promise<Uint8Array> {
+	while (activeReads >= MAX_CONCURRENT_READS) {
+		await new Promise<void>(resolve => readWaiters.push(resolve));
+	}
+	activeReads++;
+	try {
+		return await handle.readFile(name);
+	} finally {
+		activeReads--;
+		readWaiters.shift()?.();
+	}
+}
+
+function toBytes(source: string | Uint8Array | undefined): Uint8Array {
+	if (source === undefined) {
+		return new Uint8Array();
+	}
+	return typeof source === 'string' ? new TextEncoder().encode(source) : source;
 }
 
 /**
@@ -81,44 +118,80 @@ export class InMemoryDirectoryHandle implements AsyncDirectoryHandle {
 
 /** Load a host directory into an in-memory tree, ready to hand to `AsyncDirectoryFilesystemAdapter.getRoot`. */
 export async function loadAsyncDirectoryCapability(handle: AsyncDirectoryHandle): Promise<AsyncDirectoryCapability> {
-	return { handle, data: { dir: await readEntries(handle) } };
+	const { dir, snapshot } = await readEntries(handle);
+	return { handle, data: { dir }, snapshot };
 }
 
-async function readEntries(handle: AsyncDirectoryHandle): Promise<Record<string, FileDataEntry>> {
+async function readEntries(handle: AsyncDirectoryHandle): Promise<{ dir: Record<string, FileDataEntry>; snapshot: SnapshotDir }> {
 	const dir: Record<string, FileDataEntry> = {};
-	for (const entry of await handle.list()) {
-		dir[entry.name] = entry.isDirectory
-			? { dir: await readEntries(handle.getDirectory(entry.name)) }
-			: { source: await handle.readFile(entry.name) };
+	const snapshot: SnapshotDir = new Map();
+	const entries = await handle.list();
+	const loaded = await Promise.all(entries.map(async entry => {
+		if (entry.isDirectory) {
+			const child = await readEntries(handle.getDirectory(entry.name));
+			return { name: entry.name, data: { dir: child.dir } as FileDataEntry, snap: { dir: child.snapshot } as SnapshotEntry };
+		}
+		let bytes: Uint8Array;
+		try {
+			bytes = await limitedReadFile(handle, entry.name);
+		} catch {
+			// Unreadable files are hidden from the guest and left untouched on the host.
+			return undefined;
+		}
+		return { name: entry.name, data: { source: bytes } as FileDataEntry, snap: fingerprint(bytes) as SnapshotEntry };
+	}));
+	for (const item of loaded) {
+		if (item === undefined) {
+			continue;
+		}
+		const { name, data, snap } = item;
+		dir[name] = data;
+		snapshot.set(name, snap);
 	}
-	return dir;
+	return { dir, snapshot };
 }
 
-/** Persist an in-memory tree (as mirrored by `loadAsyncDirectoryCapability`, possibly mutated since) back to a host directory. */
-export async function writeAsyncDirectoryTree(handle: AsyncDirectoryHandle, data: FileData): Promise<void> {
-	await writeEntries(handle, data.dir ?? {});
+/**
+ * Persist the changes made to an in-memory tree back to a host directory.
+ *
+ * Only entries that were loaded and have since been removed are deleted, and only
+ * new or modified files are written. Host entries the tree never contained
+ * (created by another writer, or filtered out on load) are left alone.
+ */
+export async function writeAsyncDirectoryTree(handle: AsyncDirectoryHandle, data: FileData, snapshot: SnapshotDir = new Map()): Promise<void> {
+	await writeEntries(handle, data.dir ?? {}, snapshot);
 }
 
-async function writeEntries(handle: AsyncDirectoryHandle, dir: Record<string, FileDataEntry>): Promise<void> {
-	const seen = new Set(Object.keys(dir));
-	for (const entry of await handle.list()) {
-		if (!seen.has(entry.name)) {
-			await handle.remove(entry.name, { recursive: true });
+async function writeEntries(handle: AsyncDirectoryHandle, dir: Record<string, FileDataEntry>, snapshot: SnapshotDir): Promise<void> {
+	for (const name of snapshot.keys()) {
+		if (!(name in dir)) {
+			await handle.remove(name, { recursive: true });
 		}
 	}
 	for (const [name, entry] of Object.entries(dir)) {
 		if (entry.symlink !== undefined) {
-			// Not representable through the generic async directory handle;
-			// hosts without native symlink support (e.g. VS Code's workspace fs)
-			// can't persist one anyway.
+			// Not representable through the generic async directory handle.
 			continue;
 		}
+		const previous = snapshot.get(name);
 		if (entry.dir) {
-			await writeEntries(await handle.getOrCreateDirectory(name), entry.dir);
+			const previousDir = previous !== undefined && 'dir' in previous ? previous.dir : undefined;
+			if (previous !== undefined && previousDir === undefined) {
+				await handle.remove(name, { recursive: false });
+			}
+			await writeEntries(await handle.getOrCreateDirectory(name), entry.dir, previousDir ?? new Map());
 			continue;
 		}
-		const source = entry.source ?? new Uint8Array();
-		await handle.writeFile(name, typeof source === 'string' ? new TextEncoder().encode(source) : source);
+		const bytes = toBytes(entry.source);
+		if (previous !== undefined && 'hash' in previous) {
+			const { hash, length } = fingerprint(bytes);
+			if (previous.hash === hash && previous.length === length) {
+				continue;
+			}
+		} else if (previous !== undefined) {
+			await handle.remove(name, { recursive: true });
+		}
+		await handle.writeFile(name, bytes);
 	}
 }
 
@@ -131,7 +204,7 @@ async function writeEntries(handle: AsyncDirectoryHandle, dir: Record<string, Fi
  * `InMemoryFilesystemAdapter` and stays synchronous; only the initial load
  * (`loadAsyncDirectoryCapability`) and the final `dispose()` round-trip to
  * the host. Unlike `OpfsFilesystemAdapter`, writes are not persisted until
- * `dispose()` - appropriate for this package's one-shot-process model, where
+ * `dispose()`, which writes back only changed files - appropriate for this package's one-shot-process model, where
  * every command gets a fresh import scope disposed when it exits.
  *
  * Symlinks and advisory locking are not supported, since most async
@@ -148,7 +221,8 @@ export class AsyncDirectoryFilesystemAdapter implements BrowserFilesystemAdapter
 
 	/** Persist every loaded root back to its host directory. */
 	async flush(): Promise<void> {
-		await Promise.all(this.#roots.map(root => writeAsyncDirectoryTree(root.handle, root.data)));
+		const roots = this.#roots.splice(0);
+		await Promise.all(roots.map(root => writeAsyncDirectoryTree(root.handle, root.data, root.snapshot)));
 	}
 
 	async dispose(): Promise<void> {

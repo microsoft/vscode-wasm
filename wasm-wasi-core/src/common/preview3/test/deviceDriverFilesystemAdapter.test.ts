@@ -39,6 +39,9 @@ class FakeDriver implements DriverLike {
 		const parent = this.#fds.get(fileDescriptor.fd)!;
 		const parentDir = parent.name ? parent.dir.directories.get(parent.name)! : parent.dir;
 		const isDirectoryOpen = (oflags & (1 << 1)) !== 0;
+		if ((oflags & 1) !== 0 && !parentDir.files.has(path)) {
+			parentDir.files.set(path, new Uint8Array());
+		}
 		if (isDirectoryOpen && !parentDir.directories.has(path)) {
 			parentDir.directories.set(path, new FakeDirectory());
 		}
@@ -47,6 +50,19 @@ class FakeDriver implements DriverLike {
 		return { fd };
 	}
 
+	async fd_close(_fileDescriptor: { fd: number }) { /* nothing to release */ }
+	async fd_filestat_set_size(fileDescriptor: { fd: number }, size: bigint) {
+		const { dir, name } = this.#fds.get(fileDescriptor.fd)!;
+		const existing = dir.files.get(name!) ?? new Uint8Array();
+		const next = new Uint8Array(Number(size));
+		next.set(existing.subarray(0, next.length));
+		dir.files.set(name!, next);
+	}
+	async path_filestat_get(fileDescriptor: { fd: number }, _flags: number, path: string, result: { size: bigint }) {
+		const parent = this.#fds.get(fileDescriptor.fd)!;
+		const parentDir = parent.name ? parent.dir.directories.get(parent.name)! : parent.dir;
+		result.size = BigInt(parentDir.files.get(path)?.length ?? 0);
+	}
 	async fd_pread(fileDescriptor: { fd: number }, offset: bigint, buffers: Uint8Array[]) {
 		const { dir, name } = this.#fds.get(fileDescriptor.fd)!;
 		const content = dir.files.get(name!) ?? new Uint8Array();
@@ -169,8 +185,36 @@ describe('DeviceDriverFilesystemAdapter', () => {
 		await adapter.dispose();
 		assert.ok(driver.root.directories.has('created'));
 
-		root.unlinkFileAt('does-not-exist-but-should-not-throw-synchronously');
+		assert.throws(() => root.unlinkFileAt('missing'), { tag: 'no-entry' });
 		await adapter.dispose();
+	});
+
+	it('creates files on first write, resolves nested paths and reports sizes', async () => {
+		const driver = new FakeDriver();
+		driver.root.directories.set('sub', new FakeDirectory());
+		driver.root.directories.get('sub')!.files.set('old.txt', new TextEncoder().encode('12345'));
+		const capability = await loadDeviceDriverCapability(driver);
+		const adapter = new DeviceDriverFilesystemAdapter();
+		const root = adapter.getRoot(capability);
+		assert.equal(root.statAt({}, 'sub/old.txt').size, 5n);
+		const created = root.openAt({}, 'sub/new.txt', { create: true }, {});
+		(created.writeViaStream(0n) as unknown as { blockingWriteAndFlush(b: Uint8Array): void }).blockingWriteAndFlush(new TextEncoder().encode('abc'));
+		assert.equal(created.stat().size, 3n);
+		await adapter.dispose();
+		assert.deepEqual(driver.root.directories.get('sub')!.files.get('new.txt'), new TextEncoder().encode('abc'));
+		assert.throws(() => root.openAt({}, 'sub/old.txt', { create: true, exclusive: true }, {}), { tag: 'exist' });
+		assert.throws(() => root.openAt({}, '../x', {}, {}), { tag: 'not-permitted' });
+	});
+
+	it('rethrows a failed write from dispose', async () => {
+		const driver = new FakeDriver();
+		driver.root.files.set('f.txt', new Uint8Array());
+		driver.fd_pwrite = async () => { throw new Error('disk full'); };
+		const capability = await loadDeviceDriverCapability(driver);
+		const adapter = new DeviceDriverFilesystemAdapter();
+		const file = adapter.getRoot(capability).openAt({}, 'f.txt', {}, {});
+		(file.writeViaStream(0n) as unknown as { blockingWriteAndFlush(b: Uint8Array): void }).blockingWriteAndFlush(new Uint8Array(1));
+		await assert.rejects(adapter.dispose(), /disk full/);
 	});
 
 	it.skip('wasip1 and Preview 3 mounts of the same VS Code folder see each other\'s writes (needs a real VS Code host)', () => {

@@ -46,4 +46,17 @@ describe('AsyncDirectoryFilesystemAdapter', () => {
 
 		assert.deepEqual(await root.list(), []);
 	});
+
+	it('leaves host entries created after load and unchanged files alone', async () => {
+		const root = new FakeDirectory();
+		await root.writeFile('keep.txt', new TextEncoder().encode('same'));
+		const capability = await loadAsyncDirectoryCapability(root);
+		await root.writeFile('concurrent.txt', new TextEncoder().encode('from another writer'));
+		await root.writeFile('keep.txt', new TextEncoder().encode('changed on host'));
+		const adapter = new AsyncDirectoryFilesystemAdapter();
+		adapter.getRoot(capability);
+		await adapter.dispose();
+		assert.equal(new TextDecoder().decode(await root.readFile('concurrent.txt')), 'from another writer');
+		assert.equal(new TextDecoder().decode(await root.readFile('keep.txt')), 'changed on host');
+	});
 });

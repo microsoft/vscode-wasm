@@ -69,3 +69,15 @@ export interface OpaqueImportScope {
 	imports: Record<string, unknown>;
 	dispose(): void | Promise<void>;
 }
+
+/** The subset of `AbortSignal` the Preview 3 runner uses. */
+export interface AbortSignalLike {
+	readonly aborted: boolean;
+	readonly reason?: unknown;
+	addEventListener(type: 'abort', listener: () => void, options?: { once?: boolean }): void;
+	removeEventListener(type: 'abort', listener: () => void): void;
+}
+
+export interface Preview3RunOptions {
+	signal?: AbortSignalLike;
+}

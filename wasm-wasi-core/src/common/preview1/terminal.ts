@@ -511,8 +511,9 @@ export class WasmPseudoterminalImpl implements WasmPseudoterminal {
 		if (line.length > 0) {
 			this.lines.push(line);
 		}
-		if (this.readlineCallback !== undefined && this.lines.length > 0) {
-			const result = this.lines.shift()!;
+		if (this.readlineCallback !== undefined) {
+			// An empty result signals end of input to a pending reader.
+			const result = this.lines.length > 0 ? this.lines.shift()! : '';
 			this.readlineCallback(result);
 			this.readlineCallback = undefined;
 		}

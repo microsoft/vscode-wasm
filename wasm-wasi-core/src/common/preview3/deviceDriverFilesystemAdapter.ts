@@ -3,77 +3,45 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import type { BrowserFilesystemAdapter } from '@bytecodealliance/preview3-shim/filesystem';
-import type { BrowserFilesystemDescriptor, BrowserDirectoryEntryStream } from '@bytecodealliance/preview2-shim/filesystem';
+import type { BrowserDirectoryEntryStream, BrowserFilesystemDescriptor } from '@bytecodealliance/preview2-shim/filesystem';
 import type { DescriptorFlags, DescriptorStat, DescriptorType, OpenFlags, PathFlags } from '@bytecodealliance/preview2-shim/interfaces/wasi-filesystem-types';
 import type { InputStream, OutputStream } from '@bytecodealliance/preview2-shim/interfaces/wasi-io-streams';
+import type { BrowserFilesystemAdapter } from '@bytecodealliance/preview3-shim/filesystem';
 
 /**
- * Backs the Preview 2/3 filesystem shim's `BrowserFilesystemAdapter` contract
- * directly with a wasip1 `FileSystemDeviceDriver`, instead of mirroring a
- * subtree into memory (as `AsyncDirectoryFilesystemAdapter` does). This is
- * what lets a wasip1 mount and a Preview 3 mount of the same VS Code folder
- * share one live driver instance.
+ * Backs the Preview 2/3 filesystem shim with a wasip1 `FileSystemDeviceDriver`, so a
+ * wasip1 mount and a Preview 3 mount of the same folder share one driver.
  *
- * This file deliberately does not import `../deviceDriver`/`../fileDescriptor`
- * (the CommonJS, `vscode`-importing wasip1 project) - this whole `preview3/`
- * subtree is its own ESM TypeScript project (needed for
- * `@bytecodealliance/*`'s own module resolution, see `tsconfig.json` here),
- * and crossing that project boundary with a real type import reintroduces
- * the Node16-vs-Bundler resolution conflict `api.ts`'s `loadPreview3Module`
- * comment already documents. `DriverLike`/`FdLike` below are local
- * structural duplicates of just the methods this file calls; the real
- * `FileSystemDeviceDriver`/`FileDescriptor` passed in from `api.ts` satisfy
- * them structurally, and the wiring on that side is already untyped (`any`)
- * through the same dynamic `import()`.
+ * The shim's `Descriptor` contract needs `getType`, `stat`, `openAt` and `readDirectory`
+ * to answer synchronously, but every driver call is asynchronous. The adapter therefore
+ * walks the directory tree once (names, types and sizes, no content) in
+ * `loadDeviceDriverCapability`. Entries created on the host after that walk stay
+ * invisible until the capability is reloaded. A capability is single-use: dispose of its
+ * adapter once, then load a new capability.
  *
- * Coverage, and why it stops where it does - the shim's `Descriptor`
- * contract requires `getType`/`stat`/`statAt`/`openAt`/`readDirectory` to
- * return synchronously, but every real driver method is `Promise`-based (it
- * calls through to `vscode.workspace.fs`). Those navigation/metadata
- * operations therefore still need data that's already in memory, so this
- * adapter eagerly walks the directory tree once per `getRoot()` call to
- * learn names and types (not content) - a structural snapshot, same cost as
- * the mirroring adapter, but bounded to metadata. Entries created on the
- * host after that walk (by either engine) won't be visible until the
- * capability is reloaded. File size/timestamps are not wired up in this
- * pass (`stat`/`statAt` report zero/unset) for the same reason: fetching
- * them needs `fd_filestat_get`/`path_filestat_get`, whose wasip1 signature
- * writes into a caller-allocated linear-memory struct view that only makes
- * sense inside a real wasi.ts syscall call - not available here.
+ * File content is live. Reads and writes go to the driver when the guest calls them.
+ * Mutations (create, truncate, unlink, mkdir) run in order on one queue. The adapter waits
+ * for the queue and for all writes in `dispose()` and rethrows the first failure there,
+ * because the shim cannot report an error for an operation that already returned.
  *
- * Byte content is the part that's genuinely live: `readViaStream` and
- * `writeViaStream` only need to return a stream object synchronously, and
- * the shim's own stream glue (`readableFromPreview2Input`/
- * `writeToPreview2Output`) already tolerates that object's `blockingRead`/
- * `blockingWriteAndFlush` methods returning a `Promise` instead of a
- * value - the same trick `preview3/index.ts` already relies on for
- * `cli.stdin`. So every read/write actually round-trips to the real driver
- * (hence the same backend wasip1 uses) at call time, rather than against a
- * snapshot.
+ * This file does not import `../deviceDriver` or `../fileDescriptor`. The `preview3/`
+ * project is ESM with Bundler resolution, and importing the CommonJS wasip1 project
+ * would bring back the resolution conflict described in `api.ts`. `DriverLike` and
+ * `FdLike` duplicate only the members used here.
  *
- * `writeToPreview2Output` does not await `blockingWriteAndFlush`/
- * `blockingFlush` internally, so a write could in principle resolve to the
- * guest before the underlying write has actually landed. This adapter
- * tracks every in-flight write/mutation in `#pending` and drains it in
- * `dispose()`, mirroring the same "drain before exit" pattern
- * `preview3/index.ts`'s `runPreview3Command` already uses for stdout/stderr.
- *
- * Not implemented: symlinks, advisory locking, hard links, rename across
- * adapters, and `read`/`write` (the synchronous Preview 2 Descriptor
- * methods) - Preview 3 guests exercise only `readViaStream`/`writeViaStream`/
- * `appendViaStream`, confirmed by `@bytecodealliance/preview3-shim`'s own
- * `Descriptor` class never calling through to them. Calling any of these
- * throws rather than silently no-opping.
+ * Not supported: symlinks, hard links, rename, advisory locks, and the synchronous
+ * `read` and `write` methods. These report the error code `unsupported`.
  */
 
 const FILETYPE_DIRECTORY = 3;
-const FILETYPE_REGULAR_FILE = 4;
+const OFLAGS_CREAT = 1 << 0;
 const OFLAGS_DIRECTORY = 1 << 1;
-/** Trusted host-side fd, not guest-facing - grant every right wasip1 defines rather than compute the exact subset needed. */
+const OFLAGS_EXCL = 1 << 2;
 const ALL_RIGHTS = ~0n;
-const LOOKUPFLAGS_NONE = 0;
+const LOOKUPFLAGS_SYMLINK_FOLLOW = 1;
 const FDFLAGS_NONE = 0;
+const MAX_READ_CHUNK = 1n << 20n;
+const WALK_BATCH = 32;
 
 interface FdLike {
 	readonly fd: number;
@@ -88,11 +56,25 @@ interface ReaddirEntryLike {
 	readonly d_name: string;
 }
 
-/** Structural subset of `FileSystemDeviceDriver` (see module doc comment for why this isn't the real imported type). */
+interface FilestatLike {
+	dev: bigint;
+	ino: bigint;
+	filetype: number;
+	nlink: bigint;
+	size: bigint;
+	atim: bigint;
+	mtim: bigint;
+	ctim: bigint;
+}
+
+/** Structural subset of `FileSystemDeviceDriver`. */
 export interface DriverLike {
 	fd_readdir(fileDescriptor: FdLike): Promise<ReaddirEntryLike[]>;
 	fd_pread(fileDescriptor: FdLike, offset: bigint, buffers: Uint8Array[]): Promise<number>;
 	fd_pwrite(fileDescriptor: FdLike, offset: bigint, buffers: Uint8Array[]): Promise<number>;
+	fd_close(fileDescriptor: FdLike): Promise<void>;
+	fd_filestat_set_size(fileDescriptor: FdLike, size: bigint): Promise<void>;
+	path_filestat_get(fileDescriptor: FdLike, flags: number, path: string, result: FilestatLike): Promise<void>;
 	path_open(fileDescriptor: FdLike, dirflags: number, path: string, oflags: number, fs_rights_base: bigint, fs_rights_inheriting: bigint, fdflags: number, fdProvider: FdProviderLike): Promise<FdLike>;
 	path_create_directory(fileDescriptor: FdLike, path: string): Promise<void>;
 	path_unlink_file(fileDescriptor: FdLike, path: string): Promise<void>;
@@ -107,38 +89,56 @@ class SimpleFdProvider implements FdProviderLike {
 	}
 }
 
-function typeTag(type: number): DescriptorType {
-	switch (type) {
-		case FILETYPE_DIRECTORY: return 'directory';
-		case FILETYPE_REGULAR_FILE: return 'regular-file';
-		default: return 'unknown';
-	}
+function fsError(tag: string): { tag: string } {
+	return { tag };
+}
+
+function unsupported(): never {
+	throw fsError('unsupported');
+}
+
+function typeTag(isDirectory: boolean): DescriptorType {
+	return isDirectory ? 'directory' : 'regular-file';
+}
+
+function newFilestat(): FilestatLike {
+	return { dev: 0n, ino: 0n, filetype: 0, nlink: 0n, size: 0n, atim: 0n, mtim: 0n, ctim: 0n };
 }
 
 interface TreeNode {
 	readonly name: string;
 	readonly isDirectory: boolean;
-	readonly parentFd: FdLike;
+	readonly parent?: TreeNode;
 	readonly children?: Map<string, TreeNode>;
+	size: bigint;
+	mtimeNs?: bigint;
 	fd?: FdLike;
+	opening?: Promise<FdLike>;
+	created?: Promise<unknown>;
 }
 
-async function walk(driver: DriverLike, fdProvider: FdProviderLike, dirFd: FdLike, parentFd: FdLike, name: string): Promise<TreeNode> {
-	const children = new Map<string, TreeNode>();
-	const node: TreeNode = { name, isDirectory: true, parentFd, children, fd: dirFd };
-	const entries = await driver.fd_readdir(dirFd);
-	for (const entry of entries) {
-		if (entry.d_name === '.' || entry.d_name === '..') {
-			continue;
-		}
-		if (entry.d_type === FILETYPE_DIRECTORY) {
-			const childFd = await driver.path_open(dirFd, LOOKUPFLAGS_NONE, entry.d_name, OFLAGS_DIRECTORY, ALL_RIGHTS, ALL_RIGHTS, FDFLAGS_NONE, fdProvider);
-			children.set(entry.d_name, await walk(driver, fdProvider, childFd, dirFd, entry.d_name));
-		} else {
-			children.set(entry.d_name, { name: entry.d_name, isDirectory: false, parentFd: dirFd });
-		}
+async function walk(driver: DriverLike, fdProvider: FdProviderLike, dirFd: FdLike, node: TreeNode): Promise<void> {
+	const entries = (await driver.fd_readdir(dirFd)).filter(entry => entry.d_name !== '.' && entry.d_name !== '..');
+	for (let i = 0; i < entries.length; i += WALK_BATCH) {
+		await Promise.all(entries.slice(i, i + WALK_BATCH).map(async entry => {
+			const isDirectory = entry.d_type === FILETYPE_DIRECTORY;
+			const child: TreeNode = { name: entry.d_name, isDirectory, parent: node, size: 0n, ...(isDirectory ? { children: new Map() } : {}) };
+			node.children!.set(entry.d_name, child);
+			if (isDirectory) {
+				const childFd = await driver.path_open(dirFd, 0, entry.d_name, OFLAGS_DIRECTORY, ALL_RIGHTS, ALL_RIGHTS, FDFLAGS_NONE, fdProvider);
+				try {
+					await walk(driver, fdProvider, childFd, child);
+				} finally {
+					await driver.fd_close(childFd);
+				}
+			} else {
+				const stat = newFilestat();
+				await driver.path_filestat_get(dirFd, LOOKUPFLAGS_SYMLINK_FOLLOW, entry.d_name, stat);
+				child.size = stat.size;
+				child.mtimeNs = stat.mtim;
+			}
+		}));
 	}
-	return node;
 }
 
 export interface DeviceDriverCapability {
@@ -147,56 +147,167 @@ export interface DeviceDriverCapability {
 	readonly root: TreeNode;
 }
 
-/** Eagerly walk `driver`'s directory structure once, ready to hand to `DeviceDriverFilesystemAdapter.getRoot`. */
+/** Walk `driver`'s directory structure once, ready to hand to `DeviceDriverFilesystemAdapter.getRoot`. */
 export async function loadDeviceDriverCapability(driver: DriverLike): Promise<DeviceDriverCapability> {
 	const fdProvider = new SimpleFdProvider();
 	const rootFd = await driver.fd_create_prestat_fd(fdProvider.next());
-	const root = await walk(driver, fdProvider, rootFd, rootFd, '');
+	const root: TreeNode = { name: '', isDirectory: true, children: new Map(), size: 0n, fd: rootFd };
+	await walk(driver, fdProvider, rootFd, root);
 	return { driver, fdProvider, root };
 }
 
-function notImplemented(operation: string): never {
-	throw new Error(`DeviceDriverFilesystemAdapter: ${operation} is not implemented`);
+/** Per-capability state shared by every descriptor the adapter hands out. */
+class Session {
+	readonly driver: DriverLike;
+	readonly fdProvider: FdProviderLike;
+	readonly root: TreeNode;
+	readonly errors: unknown[] = [];
+	readonly #opened: FdLike[] = [];
+	readonly #writes: Promise<void>[] = [];
+	#chain: Promise<void> = Promise.resolve();
+
+	constructor(capability: DeviceDriverCapability) {
+		this.driver = capability.driver;
+		this.fdProvider = capability.fdProvider;
+		this.root = capability.root;
+		if (this.root.fd !== undefined) {
+			this.#opened.push(this.root.fd);
+		}
+	}
+
+	/** Runs `operation` after all previously queued mutations. */
+	enqueue<T>(operation: () => Promise<T>): Promise<T> {
+		const result = this.#chain.then(operation);
+		const settled = result.then(() => undefined, error => { this.errors.push(error); });
+		this.#chain = settled;
+		result.catch(() => undefined);
+		return result;
+	}
+
+	trackWrite(write: Promise<void>): void {
+		this.#writes.push(write.catch(error => { this.errors.push(error); }));
+	}
+
+	ensureFd(node: TreeNode): Promise<FdLike> {
+		if (node.fd !== undefined) {
+			return Promise.resolve(node.fd);
+		}
+		node.opening ??= (async () => {
+			if (node.created !== undefined) {
+				await node.created;
+			}
+			if (node.fd !== undefined) {
+				return node.fd;
+			}
+			const parentFd = await this.ensureFd(node.parent!);
+			const fd = await this.driver.path_open(parentFd, 0, node.name, node.isDirectory ? OFLAGS_DIRECTORY : 0, ALL_RIGHTS, ALL_RIGHTS, FDFLAGS_NONE, this.fdProvider);
+			node.fd = fd;
+			this.#opened.push(fd);
+			return fd;
+		})();
+		return node.opening;
+	}
+
+	adoptFd(node: TreeNode, fd: FdLike): void {
+		node.fd = fd;
+		this.#opened.push(fd);
+	}
+
+	async finish(): Promise<void> {
+		await this.#chain;
+		await Promise.all(this.#writes);
+		for (const fd of this.#opened.splice(0)) {
+			try {
+				await this.driver.fd_close(fd);
+			} catch (error) {
+				this.errors.push(error);
+			}
+		}
+	}
 }
 
-const emptyStat: Omit<DescriptorStat, 'type'> = { linkCount: 1n, size: 0n };
+function splitPath(path: string): string[] {
+	if (path.startsWith('/')) {
+		throw fsError('not-permitted');
+	}
+	return path.split('/').filter(segment => segment !== '' && segment !== '.');
+}
+
+function step(node: TreeNode, segment: string): TreeNode {
+	if (segment === '..') {
+		if (node.parent === undefined) {
+			throw fsError('not-permitted');
+		}
+		return node.parent;
+	}
+	if (node.children === undefined) {
+		throw fsError('not-directory');
+	}
+	const child = node.children.get(segment);
+	if (child === undefined) {
+		throw fsError('no-entry');
+	}
+	return child;
+}
+
+function resolveNode(start: TreeNode, path: string): TreeNode {
+	return splitPath(path).reduce(step, start);
+}
+
+/** Resolves all but the last segment. `name` is `undefined` when `path` names `start` itself. */
+function resolveParent(start: TreeNode, path: string): { parent: TreeNode; name: string | undefined } {
+	const segments = splitPath(path);
+	const name = segments.pop();
+	if (name === '..') {
+		return { parent: segments.concat(name).reduce(step, start), name: undefined };
+	}
+	const parent = segments.reduce(step, start);
+	if (parent.children === undefined) {
+		throw fsError('not-directory');
+	}
+	return { parent, name };
+}
 
 class DeviceDriverDescriptor implements BrowserFilesystemDescriptor {
 
-	readonly #driver: DriverLike;
-	readonly #fdProvider: FdProviderLike;
+	readonly #session: Session;
 	readonly #node: TreeNode;
-	readonly #pending: Promise<unknown>[];
 
-	constructor(driver: DriverLike, fdProvider: FdProviderLike, node: TreeNode, pending: Promise<unknown>[]) {
-		this.#driver = driver;
-		this.#fdProvider = fdProvider;
+	constructor(session: Session, node: TreeNode) {
+		this.#session = session;
 		this.#node = node;
-		this.#pending = pending;
 	}
 
-	/** Lazily opens (and caches) the real fd backing this node, for live content access. */
-	async #open(): Promise<FdLike> {
-		if (this.#node.fd !== undefined) {
-			return this.#node.fd;
-		}
-		const fd = await this.#driver.path_open(this.#node.parentFd, LOOKUPFLAGS_NONE, this.#node.name, 0, ALL_RIGHTS, ALL_RIGHTS, FDFLAGS_NONE, this.#fdProvider);
-		this.#node.fd = fd;
-		return fd;
+	#writeStream(node: TreeNode, nextOffset: (length: bigint) => bigint): OutputStream {
+		const session = this.#session;
+		return {
+			blockingWriteAndFlush(bytes: Uint8Array): void {
+				const length = BigInt(bytes.length);
+				const offset = nextOffset(length);
+				if (offset + length > node.size) {
+					node.size = offset + length;
+				}
+				session.trackWrite((async () => {
+					const fd = await session.ensureFd(node);
+					await session.driver.fd_pwrite(fd, offset, [bytes]);
+				})());
+			},
+			blockingFlush(): void { /* every write already goes through to the driver */ }
+		} as unknown as OutputStream;
 	}
 
 	readViaStream(offset: bigint): InputStream {
 		let position = offset;
-		const driver = this.#driver;
-		const open = () => this.#open();
+		const session = this.#session;
+		const node = this.#node;
 		return {
 			async blockingRead(len: bigint): Promise<Uint8Array> {
-				const fd = await open();
-				const buffer = new Uint8Array(Number(len));
-				const read = await driver.fd_pread(fd, position, [buffer]);
+				const fd = await session.ensureFd(node);
+				const buffer = new Uint8Array(Number(len > MAX_READ_CHUNK ? MAX_READ_CHUNK : len));
+				const read = await session.driver.fd_pread(fd, position, [buffer]);
 				position += BigInt(read);
 				if (read === 0) {
-					throw { tag: 'closed' };
+					throw fsError('closed');
 				}
 				return buffer.subarray(0, read);
 			}
@@ -205,48 +316,41 @@ class DeviceDriverDescriptor implements BrowserFilesystemDescriptor {
 
 	writeViaStream(offset: bigint): OutputStream {
 		let position = offset;
-		const driver = this.#driver;
-		const open = () => this.#open();
-		const pending = this.#pending;
-		return {
-			blockingWriteAndFlush(bytes: Uint8Array): void {
-				const write = (async () => {
-					const fd = await open();
-					const written = await driver.fd_pwrite(fd, position, [bytes]);
-					position += BigInt(written);
-				})();
-				pending.push(write);
-			},
-			blockingFlush(): void { /* fd_pwrite above already writes through */ }
-		} as unknown as OutputStream;
+		return this.#writeStream(this.#node, length => {
+			const at = position;
+			position += length;
+			return at;
+		});
 	}
 
 	appendViaStream(): OutputStream {
-		return notImplemented('appendViaStream');
+		const node = this.#node;
+		return this.#writeStream(node, () => node.size);
 	}
 
 	getType(): DescriptorType {
-		return typeTag(this.#node.isDirectory ? FILETYPE_DIRECTORY : FILETYPE_REGULAR_FILE);
+		return typeTag(this.#node.isDirectory);
+	}
+
+	#statOf(node: TreeNode): DescriptorStat {
+		const stat: DescriptorStat = { type: typeTag(node.isDirectory), linkCount: 1n, size: node.size };
+		if (node.mtimeNs !== undefined) {
+			stat.dataModificationTimestamp = { seconds: node.mtimeNs / 1_000_000_000n, nanoseconds: Number(node.mtimeNs % 1_000_000_000n) };
+		}
+		return stat;
 	}
 
 	stat(): DescriptorStat {
-		return { ...emptyStat, type: this.getType() };
+		return this.#statOf(this.#node);
 	}
 
 	statAt(_pathFlags: PathFlags, path: string): DescriptorStat {
-		if (!this.#node.children) {
-			throw { tag: 'not-directory' };
-		}
-		const child = this.#node.children.get(path);
-		if (child === undefined) {
-			throw { tag: 'no-entry' };
-		}
-		return { ...emptyStat, type: typeTag(child.isDirectory ? FILETYPE_DIRECTORY : FILETYPE_REGULAR_FILE) };
+		return this.#statOf(resolveNode(this.#node, path));
 	}
 
 	readDirectory(): BrowserDirectoryEntryStream {
 		if (!this.#node.children) {
-			throw { tag: 'not-directory' };
+			throw fsError('not-directory');
 		}
 		const iterator = this.#node.children.entries();
 		return {
@@ -256,78 +360,156 @@ class DeviceDriverDescriptor implements BrowserFilesystemDescriptor {
 					return undefined;
 				}
 				const [name, node] = next.value;
-				return { name, type: typeTag(node.isDirectory ? FILETYPE_DIRECTORY : FILETYPE_REGULAR_FILE) };
+				return { name, type: typeTag(node.isDirectory) };
 			}
 		};
 	}
 
 	openAt(_pathFlags: PathFlags, path: string, openFlags: OpenFlags, _flags: DescriptorFlags): BrowserFilesystemDescriptor {
-		if (!this.#node.children) {
-			throw { tag: 'not-directory' };
-		}
-		let child = this.#node.children.get(path);
-		if (child === undefined) {
-			if (!openFlags.create) {
-				throw { tag: 'no-entry' };
+		const { parent, name } = resolveParent(this.#node, path);
+		if (name === undefined) {
+			if (openFlags.create) {
+				throw fsError('exist');
 			}
-			child = { name: path, isDirectory: false, parentFd: this.#node.fd! };
-			this.#node.children.set(path, child);
+			return this.#openExisting(parent, openFlags);
 		}
-		return new DeviceDriverDescriptor(this.#driver, this.#fdProvider, child, this.#pending);
+		const existing = parent.children!.get(name);
+		if (existing !== undefined) {
+			if (openFlags.create && openFlags.exclusive) {
+				throw fsError('exist');
+			}
+			return this.#openExisting(existing, openFlags);
+		}
+		if (!openFlags.create) {
+			throw fsError('no-entry');
+		}
+		if (openFlags.directory) {
+			throw fsError('invalid');
+		}
+		const session = this.#session;
+		const child: TreeNode = { name, isDirectory: false, parent, size: 0n };
+		parent.children!.set(name, child);
+		const exclusive = openFlags.exclusive === true;
+		child.created = session.enqueue(async () => {
+			const parentFd = await session.ensureFd(parent);
+			const fd = await session.driver.path_open(parentFd, 0, name, OFLAGS_CREAT | (exclusive ? OFLAGS_EXCL : 0), ALL_RIGHTS, ALL_RIGHTS, FDFLAGS_NONE, session.fdProvider);
+			session.adoptFd(child, fd);
+		});
+		return new DeviceDriverDescriptor(session, child);
+	}
+
+	#openExisting(node: TreeNode, openFlags: OpenFlags): BrowserFilesystemDescriptor {
+		if (openFlags.directory && !node.isDirectory) {
+			throw fsError('not-directory');
+		}
+		if (openFlags.truncate) {
+			if (node.isDirectory) {
+				throw fsError('is-directory');
+			}
+			this.#truncate(node, 0n);
+		}
+		return new DeviceDriverDescriptor(this.#session, node);
+	}
+
+	#truncate(node: TreeNode, size: bigint): void {
+		const session = this.#session;
+		node.size = size;
+		void session.enqueue(async () => {
+			await session.driver.fd_filestat_set_size(await session.ensureFd(node), size);
+		});
 	}
 
 	createDirectoryAt(path: string): void {
-		if (!this.#node.children) {
-			throw { tag: 'not-directory' };
+		const { parent, name } = resolveParent(this.#node, path);
+		if (name === undefined || parent.children!.has(name)) {
+			throw fsError('exist');
 		}
-		this.#pending.push(this.#driver.path_create_directory(this.#node.fd!, path));
-		this.#node.children.set(path, { name: path, isDirectory: true, parentFd: this.#node.fd! });
+		const session = this.#session;
+		const child: TreeNode = { name, isDirectory: true, parent, children: new Map(), size: 0n };
+		parent.children!.set(name, child);
+		child.created = session.enqueue(async () => {
+			await session.driver.path_create_directory(await session.ensureFd(parent), name);
+		});
 	}
 
 	unlinkFileAt(path: string): void {
-		if (!this.#node.children) {
-			throw { tag: 'not-directory' };
+		const { parent, name } = resolveParent(this.#node, path);
+		const child = name === undefined ? undefined : parent.children!.get(name);
+		if (name === undefined || child === undefined) {
+			throw fsError('no-entry');
 		}
-		this.#pending.push(this.#driver.path_unlink_file(this.#node.fd!, path));
-		this.#node.children.delete(path);
+		if (child.isDirectory) {
+			throw fsError('is-directory');
+		}
+		parent.children!.delete(name);
+		const session = this.#session;
+		void session.enqueue(async () => {
+			await session.driver.path_unlink_file(await session.ensureFd(parent), name);
+		});
 	}
 
 	removeDirectoryAt(path: string): void {
-		if (!this.#node.children) {
-			throw { tag: 'not-directory' };
+		const { parent, name } = resolveParent(this.#node, path);
+		const child = name === undefined ? undefined : parent.children!.get(name);
+		if (name === undefined || child === undefined) {
+			throw fsError('no-entry');
 		}
-		this.#pending.push(this.#driver.path_remove_directory(this.#node.fd!, path));
-		this.#node.children.delete(path);
+		if (!child.isDirectory) {
+			throw fsError('not-directory');
+		}
+		if (child.children!.size > 0) {
+			throw fsError('not-empty');
+		}
+		parent.children!.delete(name);
+		const session = this.#session;
+		void session.enqueue(async () => {
+			await session.driver.path_remove_directory(await session.ensureFd(parent), name);
+		});
 	}
 
-	// Metadata-only/no-op passthroughs that don't need live backend state.
-	advise(): void { /* no advisory hints to give */ }
-	syncData(): void { /* nothing buffered host-side to flush ahead of dispose() */ }
+	setSize(size: bigint): void {
+		if (this.#node.isDirectory) {
+			throw fsError('is-directory');
+		}
+		this.#truncate(this.#node, size);
+	}
+
+	advise(): void { /* no hints to give */ }
+	syncData(): void { /* writes are not buffered by the adapter */ }
 	getFlags(): DescriptorFlags { return {}; }
-	setSize(): void { notImplemented('setSize'); }
 	setTimes(): void { /* not tracked */ }
-	sync(): void { /* nothing buffered host-side to flush ahead of dispose() */ }
+	sync(): void { /* writes are not buffered by the adapter */ }
 	setTimesAt(): void { /* not tracked */ }
-	linkAt(): void { notImplemented('linkAt'); }
-	renameAt(): void { notImplemented('renameAt'); }
-	symlinkAt(): void { notImplemented('symlinkAt'); }
-	readlinkAt(): string { return notImplemented('readlinkAt'); }
-	isSameObject(other: BrowserFilesystemDescriptor): boolean { return (other as unknown) === (this as unknown); }
-	metadataHash(): never { return notImplemented('metadataHash'); }
-	metadataHashAt(): never { return notImplemented('metadataHashAt'); }
-	read(): never { return notImplemented('read'); }
-	write(): never { return notImplemented('write'); }
+	linkAt(): void { unsupported(); }
+	renameAt(): void { unsupported(); }
+	symlinkAt(): void { unsupported(); }
+	readlinkAt(): string { return unsupported(); }
+	isSameObject(other: BrowserFilesystemDescriptor): boolean {
+		return other instanceof DeviceDriverDescriptor && other.#node === this.#node;
+	}
+	metadataHash(): never { return unsupported(); }
+	metadataHashAt(): never { return unsupported(); }
+	read(): never { return unsupported(); }
+	write(): never { return unsupported(); }
 }
 
 export class DeviceDriverFilesystemAdapter implements BrowserFilesystemAdapter<DeviceDriverCapability> {
-	readonly #pending: Promise<unknown>[] = [];
+	readonly #sessions: Session[] = [];
 
 	getRoot(capability: DeviceDriverCapability): BrowserFilesystemDescriptor {
-		return new DeviceDriverDescriptor(capability.driver, capability.fdProvider, capability.root, this.#pending);
+		const session = new Session(capability);
+		this.#sessions.push(session);
+		return new DeviceDriverDescriptor(session, session.root);
 	}
 
-	/** Waits for every in-flight write/mutation this adapter started. */
+	/** Waits for every queued mutation and write, closes the fds the adapter opened, and rethrows the first failure. */
 	async dispose(): Promise<void> {
-		await Promise.all(this.#pending);
+		const sessions = this.#sessions.splice(0);
+		await Promise.all(sessions.map(session => session.finish()));
+		for (const session of sessions) {
+			if (session.errors.length > 0) {
+				throw session.errors[0];
+			}
+		}
 	}
 }

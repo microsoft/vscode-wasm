@@ -128,45 +128,105 @@ export function createWasiPreview3ImportScope<TCapability>(
 		// Drain any stdout/stderr writes the component started but didn't await;
 		// without this, bytes written just before exit can be lost.
 		dispose: async () => {
-			await cliShim._shutdown();
-			await fs.dispose();
+			try {
+				await cliShim._shutdown();
+			} finally {
+				await fs.dispose();
+			}
 		}
 	};
 }
 
-export async function runPreview3Command<TImports extends object>(
-	factory: Preview3ComponentFactory<TImports>,
-	getCoreModule: CoreModuleLoader,
-	createImports: () => Preview3ImportScope<TImports> | Promise<Preview3ImportScope<TImports>>
-): Promise<number> {
-	const result = queuedProcess.then(() => runPreview3CommandQueued(factory, getCoreModule, createImports));
-	queuedProcess = result.then(() => undefined, () => undefined);
-	return result;
+export interface Preview3RunOptions {
+	/**
+	 * Cancels the command. A queued command never starts. A running command is
+	 * given `ABORT_GRACE_MS` to finish, for example after its stdin ends, before
+	 * the call rejects and the next queued command starts.
+	 */
+	signal?: AbortSignal;
 }
+
+const ABORT_GRACE_MS = 2000;
 
 // The Preview 3 shim's CLI imports are shared singletons, so processes must not overlap.
 let queuedProcess: Promise<void> = Promise.resolve();
 
+export async function runPreview3Command<TImports extends object>(
+	factory: Preview3ComponentFactory<TImports>,
+	getCoreModule: CoreModuleLoader,
+	createImports: () => Preview3ImportScope<TImports> | Promise<Preview3ImportScope<TImports>>,
+	options?: Preview3RunOptions
+): Promise<number> {
+	const signal = options?.signal;
+	const previous = queuedProcess;
+	let release!: () => void;
+	queuedProcess = new Promise<void>(resolve => { release = resolve; });
+	try {
+		await abortable(previous.then(() => 0), signal, 0);
+		return await runPreview3CommandQueued(factory, getCoreModule, createImports, signal);
+	} finally {
+		// The next command must not start before the previous one has finished,
+		// even when this one was cancelled while still waiting.
+		void previous.then(release, release);
+	}
+}
+
+function abortable<T>(promise: Promise<T>, signal: AbortSignal | undefined, graceMs: number): Promise<T> {
+	if (signal === undefined) {
+		return promise;
+	}
+	return new Promise<T>((resolve, reject) => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const onAbort = () => {
+			timer = setTimeout(() => reject(signal.reason ?? new Error('Aborted')), graceMs);
+		};
+		promise.then(resolve, reject).finally(() => {
+			clearTimeout(timer);
+			signal.removeEventListener('abort', onAbort);
+		});
+		if (signal.aborted) {
+			onAbort();
+		} else {
+			signal.addEventListener('abort', onAbort, { once: true });
+		}
+	});
+}
+
+type Outcome = { ok: true; code: number } | { ok: false; error: unknown };
+
 async function runPreview3CommandQueued<TImports extends object>(
 	factory: Preview3ComponentFactory<TImports>,
 	getCoreModule: CoreModuleLoader,
-	createImports: () => Preview3ImportScope<TImports> | Promise<Preview3ImportScope<TImports>>
+	createImports: () => Preview3ImportScope<TImports> | Promise<Preview3ImportScope<TImports>>,
+	signal: AbortSignal | undefined
 ): Promise<number> {
+	signal?.throwIfAborted();
 	const scope = await createImports();
+	let outcome: Outcome;
 	try {
 		const component = await factory.instantiate(getCoreModule, scope.imports);
-		try {
-			await component.run.run();
-			return 0;
-		} catch (error) {
+		const run = component.run.run().then(() => 0, (error: unknown) => {
 			if (isComponentExit(error)) {
 				return error.code;
 			}
 			throw error;
-		}
-	} finally {
-		await scope.dispose();
+		});
+		outcome = { ok: true, code: await abortable(run, signal, ABORT_GRACE_MS) };
+	} catch (error) {
+		outcome = { ok: false, error };
 	}
+	try {
+		await scope.dispose();
+	} catch (error) {
+		// A failed flush means data may be lost. Report it unless the run already failed.
+		if (outcome.ok) {
+			outcome = { ok: false, error };
+		}
+	}
+	if (!outcome.ok) {
+		throw outcome.error;
+	}
+	return outcome.code;
 }
 
 function isComponentExit(error: unknown): error is Error & { exitError: true; code: number } {

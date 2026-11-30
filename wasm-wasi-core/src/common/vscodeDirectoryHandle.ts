@@ -16,6 +16,13 @@ import type { AsyncDirectoryEntry, AsyncDirectoryHandle } from './preview3Types'
  * persisted (`AsyncDirectoryFilesystemAdapter` already does this for any
  * host that can't represent them).
  */
+function child(parent: Uri, name: string): Uri {
+	if (name === '' || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
+		throw new Error(`Invalid entry name: ${name}`);
+	}
+	return Uri.joinPath(parent, name);
+}
+
 class VscodeDirectoryHandle implements AsyncDirectoryHandle {
 
 	private readonly uri: Uri;
@@ -32,26 +39,26 @@ class VscodeDirectoryHandle implements AsyncDirectoryHandle {
 	}
 
 	getDirectory(name: string): VscodeDirectoryHandle {
-		return new VscodeDirectoryHandle(Uri.joinPath(this.uri, name));
+		return new VscodeDirectoryHandle(child(this.uri, name));
 	}
 
 	async readFile(name: string): Promise<Uint8Array> {
-		return workspace.fs.readFile(Uri.joinPath(this.uri, name));
+		return workspace.fs.readFile(child(this.uri, name));
 	}
 
 	async writeFile(name: string, content: Uint8Array): Promise<void> {
-		await workspace.fs.writeFile(Uri.joinPath(this.uri, name), content);
+		await workspace.fs.writeFile(child(this.uri, name), content);
 	}
 
 	async getOrCreateDirectory(name: string): Promise<VscodeDirectoryHandle> {
-		const uri = Uri.joinPath(this.uri, name);
+		const uri = child(this.uri, name);
 		// Idempotent: does nothing if the directory already exists.
 		await workspace.fs.createDirectory(uri);
 		return new VscodeDirectoryHandle(uri);
 	}
 
 	async remove(name: string, options: { recursive: boolean }): Promise<void> {
-		await workspace.fs.delete(Uri.joinPath(this.uri, name), { recursive: options.recursive, useTrash: false });
+		await workspace.fs.delete(child(this.uri, name), { recursive: options.recursive, useTrash: false });
 	}
 }
 

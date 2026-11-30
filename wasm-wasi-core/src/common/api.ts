@@ -15,7 +15,7 @@ import { ReadableStream, WritableStream, WritableStreamEOT } from './preview1/st
 import { WasmPseudoterminalImpl } from './preview1/terminal';
 import { createVSCodeDirectoryHandle } from './vscodeDirectoryHandle';
 
-import type { AsyncDirectoryHandle, CoreModuleLoader, OpaqueImportScope, Preview2ComponentFactory, Preview3ComponentFactory } from './preview3Types';
+import type { AsyncDirectoryHandle, CoreModuleLoader, OpaqueImportScope, Preview2ComponentFactory, Preview3ComponentFactory, Preview3RunOptions } from './preview3Types';
 
 export interface Environment {
 	[key: string]: string;
@@ -549,7 +549,8 @@ export interface Preview3Namespace {
 	runCommand(
 		factory: Preview3ComponentFactory<Record<string, unknown>>,
 		getCoreModule: CoreModuleLoader,
-		createImports: () => OpaqueImportScope | Promise<OpaqueImportScope>
+		createImports: () => OpaqueImportScope | Promise<OpaqueImportScope>,
+		options?: Preview3RunOptions
 	): Promise<number>;
 	createPreview2ImportScope(options: unknown): Promise<OpaqueImportScope>;
 	runPreview2Component<TExports, TResult>(
@@ -620,9 +621,9 @@ const preview3Namespace: Preview3Namespace = {
 		const mod = await loadPreview3Module();
 		return mod.createWasiPreview3ImportScope(options);
 	},
-	async runCommand(factory, getCoreModule, createImports) {
+	async runCommand(factory, getCoreModule, createImports, options) {
 		const mod = await loadPreview3Module();
-		return mod.runPreview3Command(factory, getCoreModule, createImports);
+		return mod.runPreview3Command(factory, getCoreModule, createImports, options);
 	},
 	async createPreview2ImportScope(options) {
 		const mod = await loadPreview2Module();
