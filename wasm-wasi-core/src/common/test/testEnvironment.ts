@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { HostConnection, WasiHost } from '../host';
+import { HostConnection, WasiHost } from '../preview1/host';
 import { Memory } from './memory';
 import { TestSetup } from './messages';
 

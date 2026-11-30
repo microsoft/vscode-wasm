@@ -27,6 +27,10 @@
 	"main": "./dist/desktop/extension.js",
 	"browser": "./dist/web/extension.js",
 	"activationEvents": [],
+	"dependencies": {
+		"@bytecodealliance/preview2-shim": "0.32.0",
+		"@bytecodealliance/preview3-shim": "0.14.1"
+	},
 	"devDependencies": {
 		"@types/vscode": "1.88.0",
 		"@types/assert": "^1.5.11",
@@ -37,13 +41,16 @@
 		"vscode:prepublish": "git clean -xfd . && npm install && npm run compile && npm run lint && npm run esbuild",
 		"build": "npm run compile",
 		"compile": "tsc -b tsconfig.json",
+		"postcompile": "shx cp src/common/preview3/package.json lib/common/preview3/package.json && shx cp src/common/preview2/package.json lib/common/preview2/package.json",
 		"watch": "tsc -b tsconfig.json -w",
 		"clean": "rimraf lib && rimraf dist",
 		"lint": "eslint src",
 		"esbuild": "node ./bin/esbuild.js",
 		"esbuild:watch": "node ./bin/esbuild.js --watch",
-		"test": "npm run test:desktop && npm run test:web",
+		"test": "npm run test:desktop && npm run test:web && npm run test:preview2 && npm run test:preview3",
 		"test:desktop": "node ./lib/desktop/test/runTests.js",
-		"test:web": "npm run esbuild && node ./lib/web/test/runTests.js"
+		"test:web": "npm run esbuild && node ./lib/web/test/runTests.js",
+		"test:preview2": "mocha --node-option import=./src/common/preview3/test/fixtures/browser-conditions-loader.mjs --node-option experimental-wasm-jspi lib/common/preview2/test/*.test.js",
+		"test:preview3": "mocha --node-option import=./src/common/preview3/test/fixtures/browser-conditions-loader.mjs --node-option experimental-wasm-jspi lib/common/preview3/test/*.test.js"
 	}
 }

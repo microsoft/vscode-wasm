@@ -414,42 +414,6 @@ const wasm_wasi_core = {
 };
 
 /** @type ProjectDescription */
-const wasm_wasi_core_preview3 = {
-	name: 'wasm-wasi-core-preview3',
-	path: './wasm-wasi-core-preview3',
-	extends: [ browser, referenced ],
-	out: {
-		dir: './lib',
-		buildInfoFile: '${buildInfoFile}.tsbuildInfo'
-	},
-	compilerOptions: {
-		module: 'ESNext',
-		moduleResolution: 'Bundler'
-	},
-	sourceFolders: [
-		{
-			path: './src/common',
-			extends: [ browser ],
-			compilerOptions: {
-				module: 'ESNext',
-				moduleResolution: 'Bundler'
-			},
-			exclude: [ 'test' ]
-		},
-		{
-			path: './src/common/test',
-			extends: [ browser, testMixin ],
-			compilerOptions: {
-				module: 'ESNext',
-				moduleResolution: 'Bundler',
-				types: [ 'mocha', 'node' ]
-			},
-			references: [ '..' ]
-		}
-	]
-};
-
-/** @type ProjectDescription */
 const wasm_wasi = {
 	name: 'wasm-wasi',
 	path: './wasm-wasi',
@@ -563,7 +527,7 @@ const testbeds = {
 const root = {
 	name: 'root',
 	path: './',
-	references: [ sync_api_common, sync_api_client, sync_api_service, sync_api_tests, wasm_component_model, wasm_kit, rust_api, wasm_wasi_core, wasm_wasi_core_preview3, wasm_wasi, webshell, wasm_wasi_lsp, tools ]
+	references: [ sync_api_common, sync_api_client, sync_api_service, sync_api_tests, wasm_component_model, wasm_kit, rust_api, wasm_wasi_core, wasm_wasi, webshell, wasm_wasi_lsp, tools ]
 };
 
 /** @type CompilerOptions */
@@ -641,8 +605,6 @@ const projects = [
 	[ createPublishProjectDescription(wasm_component_model), [ publishProjectOptions ] ],
 	[ wasm_wasi_core, [ compileProjectOptions, watchProjectOptions ] ],
 	[ createPublishProjectDescription(wasm_wasi_core), [ publishProjectOptions ] ],
-	[ wasm_wasi_core_preview3, [ compileProjectOptions, watchProjectOptions ] ],
-	[ createPublishProjectDescription(wasm_wasi_core_preview3), [ publishProjectOptions ] ],
 	[ wasm_wasi, [ compileProjectOptions, watchProjectOptions ] ],
 	[ createPublishProjectDescription(wasm_wasi), [ publishProjectOptions ] ],
 	[ webshell, [ compileProjectOptions, watchProjectOptions ] ],

@@ -40,8 +40,7 @@
 		]
 	},
 	"dependencies": {
-		"@vscode/wasm-wasi": "0.13.0-pre.1",
-		"@vscode/wasm-wasi-core-preview3": "0.1.0"
+		"@vscode/wasm-wasi": "0.13.0-pre.1"
 	},
 	"devDependencies": {
 		"@types/vscode": "1.88.0"

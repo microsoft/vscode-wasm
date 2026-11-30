@@ -5,16 +5,12 @@
 import { ExtensionContext, Uri, workspace } from 'vscode';
 
 import type { Stdio, WasmPseudoterminal } from '@vscode/wasm-wasi/v1';
+import { Wasm2 } from '@vscode/wasm-wasi/v2';
+import type { CoreModuleLoader, Preview3ComponentFactory } from '@vscode/wasm-wasi/v2';
 
 import RAL from './ral';
+import { writeTo } from './stdio';
 import { HandlerTarget } from './types';
-import { VscodeDirectoryHandle } from './wasip3Filesystem';
-
-import type {
-	AsyncDirectoryCapability,
-	CoreModuleLoader,
-	Preview3ComponentFactory
-} from '@vscode/wasm-wasi-core-preview3';
 
 const WORKSPACE_MOUNT_POINT = '/workspace';
 
@@ -57,7 +53,7 @@ const STDIN_CAPABLE = new Set(['basenc', 'cat', 'comm', 'expand', 'head', 'tail'
 
 /**
  * Runs the Webshell's coreutils as a wasip3 component through
- * `@vscode/wasm-wasi-core-preview3`.
+ * `@vscode/wasm-wasi/v2`'s Preview 3 surface.
  *
  * `createWasiPreview3ImportScope`'s `stdin.blockingRead` is declared as
  * synchronous, but its real caller (preview3-shim's `pull()`) awaits it.
@@ -113,8 +109,7 @@ export class CoreUtils {
 	}
 
 	private async execute(command: string, args: string[], cwd: string, needsFilesystem: boolean, addCwd: boolean, stdio: Stdio): Promise<number> {
-		const { createWasiPreview3ImportScope, runPreview3Command, AsyncDirectoryFilesystemAdapter, loadAsyncDirectoryCapability } =
-			await import('@vscode/wasm-wasi-core-preview3');
+		const wasm2 = await Wasm2.load();
 
 		let newArgs = args;
 		let fileFound = false;
@@ -133,11 +128,11 @@ export class CoreUtils {
 		}
 		newArgs = [command, ...newArgs];
 
-		const preopens: Record<string, AsyncDirectoryCapability> = {};
+		const preopens: Record<string, unknown> = {};
 		if (needsFilesystem) {
 			const workspaceFolder = workspace.workspaceFolders?.[0];
 			if (workspaceFolder !== undefined) {
-				preopens[WORKSPACE_MOUNT_POINT] = await loadAsyncDirectoryCapability(new VscodeDirectoryHandle(workspaceFolder.uri));
+				preopens[WORKSPACE_MOUNT_POINT] = await wasm2.preview3.loadDirectoryCapability(wasm2.createVSCodeDirectoryHandle(workspaceFolder.uri));
 			}
 		}
 
@@ -145,10 +140,10 @@ export class CoreUtils {
 		const terminal = STDIN_CAPABLE.has(command) && !fileFound && stdioIn?.kind === 'terminal' ? stdioIn.terminal : undefined;
 
 		const component = await this.getCoreUtils();
-		return runPreview3Command(
+		return wasm2.preview3.runCommand(
 			component,
 			this.getCoreModuleLoader(),
-			() => createWasiPreview3ImportScope({
+			async () => wasm2.preview3.createImportScope({
 				cli: {
 					arguments: newArgs,
 					environment: {},
@@ -163,22 +158,12 @@ export class CoreUtils {
 					stderr: { write: writeTo(stdio, 'err') }
 				},
 				filesystem: {
-					adapter: new AsyncDirectoryFilesystemAdapter(),
+					adapter: await wasm2.preview3.createFilesystemAdapter(),
 					preopens
 				}
 			})
 		);
 	}
-}
-
-function writeTo(stdio: Stdio, sink: 'out' | 'err'): (buffer: Uint8Array) => void {
-	return (buffer: Uint8Array): void => {
-		const descriptor = stdio[sink];
-		if (descriptor === undefined || descriptor.kind !== 'terminal') {
-			return;
-		}
-		void descriptor.terminal.write(buffer);
-	};
 }
 
 /** A `blockingRead` that reads one line at a time from a real terminal. */

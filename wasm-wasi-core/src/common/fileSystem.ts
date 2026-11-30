@@ -7,12 +7,12 @@ import { Uri } from 'vscode';
 
 import RAL from './ral';
 import { Filetype as ApiFiletype, RootFileSystem } from './api';
-import { Errno, Filestat, Filetype, Lookupflags, WasiError, Filetype as WasiFiletype, errno, fd, fdflags, filetype, inode, rights } from './wasi';
+import { Errno, Filestat, Filetype, Lookupflags, WasiError, Filetype as WasiFiletype, errno, fd, fdflags, filetype, inode, rights } from './preview1/wasi';
 import { RootFileSystemDeviceDriver } from './rootFileSystemDriver';
 import { DeviceDrivers, RootFileSystemInfo } from './kernel';
 import { DeviceDriver, FileSystemDeviceDriver } from './deviceDriver';
 import { BaseFileDescriptor, FileDescriptor, FileDescriptors } from './fileDescriptor';
-import { FileSystemService } from './service';
+import { FileSystemService } from './preview1/service';
 
 export namespace Filetypes {
 	export function from(filetype: filetype): ApiFiletype {
