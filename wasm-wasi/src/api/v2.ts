@@ -42,6 +42,14 @@ export interface Preview2ComponentFactory<TImports extends object, TExports> {
 	): TExports | Promise<TExports>;
 }
 
+export interface Preview3RunOptions {
+	signal?: {
+		readonly aborted: boolean;
+		readonly reason?: unknown;
+		addEventListener(type: 'abort', listener: () => void, options?: { once?: boolean }): void;
+		removeEventListener(type: 'abort', listener: () => void): void;
+	};
+}
 export interface AsyncDirectoryEntry {
 	name: string;
 	isDirectory: boolean;
@@ -66,7 +74,8 @@ export interface Preview3Namespace {
 	runCommand(
 		factory: Preview3ComponentFactory<Record<string, unknown>>,
 		getCoreModule: CoreModuleLoader,
-		createImports: () => OpaqueImportScope | Promise<OpaqueImportScope>
+		createImports: () => OpaqueImportScope | Promise<OpaqueImportScope>,
+		options?: Preview3RunOptions
 	): Promise<number>;
 	createPreview2ImportScope(options: unknown): Promise<OpaqueImportScope>;
 	runPreview2Component<TExports, TResult>(
@@ -139,6 +148,9 @@ export namespace Wasm2 {
 		try {
 			const loader = await wasiCoreExt.activate();
 			const api = loader.load(2);
+			if ((api.versions as unknown as { api?: number }).api === undefined || (api.versions as unknown as { api: number }).api < 2 || api.preview3 === undefined) {
+				throw new Error(`WASM WASI Core extension version ${api.versions.extension} does not provide API version 2`);
+			}
 			const extVersion: SemVer | null = semverParse(api.versions.extension);
 			if (extVersion === null) {
 				throw new Error(`Unable to parse WASM WASI Core extension version: ${api.versions.extension}`);
