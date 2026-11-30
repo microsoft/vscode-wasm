@@ -5,7 +5,7 @@
 import { ExtensionContext, Uri, workspace } from 'vscode';
 
 import type { Stdio, WasmPseudoterminal } from '@vscode/wasm-wasi/v1';
-import { Wasm2 } from '@vscode/wasm-wasi/v2';
+import { Wasm2, type IWasm2 } from '@vscode/wasm-wasi/v2';
 import type { CoreModuleLoader, Preview3ComponentFactory } from '@vscode/wasm-wasi/v2';
 
 import RAL from './ral';
@@ -13,6 +13,8 @@ import { writeTo } from './stdio';
 import { HandlerTarget } from './types';
 
 const WORKSPACE_MOUNT_POINT = '/workspace';
+const WORKSPACES_MOUNT_POINT = '/workspaces';
+const EXIT_CODE_INTERRUPTED = 130;
 
 /**
  * Commands dispatched through the busybox-style wasip3 coreutils component,
@@ -66,13 +68,8 @@ const STDIN_CAPABLE = new Set(['basenc', 'cat', 'comm', 'expand', 'head', 'tail'
  * contract. That stalled writes until the next read resolved. See
  * `.agents/` for the full writeup.
  *
- * Known limitations, inherited from `WasmPseudoterminal`'s API rather than
- * fixable here:
- * - `readline()` resolving with `''` is ambiguous between "stdin is closed"
- *   and "the user pressed Enter on an empty line" - both are treated as EOF.
- * - Pressing Ctrl+D while a read is pending with nothing typed can hang in
- *   `WasmPseudoterminalImpl` (a `wasm-wasi-core` bug); Ctrl+C is a reliable
- *   fallback here to unblock a stuck read.
+ * Known limitation: `readline()` resolving with `''` is ambiguous between "stdin is
+ * closed" and "an empty line that was already buffered". Both are treated as end of input.
  */
 export class CoreUtils {
 
@@ -98,7 +95,10 @@ export class CoreUtils {
 			// generated module (gitignored, built on demand - see
 			// bin/build-coreutils-preview3.sh) to exist just to typecheck
 			// this file.
-			this.coreUtils = import(`${uri.toString()}`);
+			const loaded: Promise<Preview3ComponentFactory<Record<string, unknown>>> = import(`${uri.toString()}`);
+			// A failed import must not stay cached.
+			loaded.catch(() => { this.coreUtils = undefined; });
+			this.coreUtils = loaded;
 		}
 		return this.coreUtils;
 	}
@@ -130,16 +130,31 @@ export class CoreUtils {
 
 		const preopens: Record<string, unknown> = {};
 		if (needsFilesystem) {
-			const workspaceFolder = workspace.workspaceFolders?.[0];
-			if (workspaceFolder !== undefined) {
-				preopens[WORKSPACE_MOUNT_POINT] = await wasm2.preview3.loadDirectoryCapability(wasm2.createVSCodeDirectoryHandle(workspaceFolder.uri));
+			const folders = workspace.workspaceFolders ?? [];
+			for (const folder of folders) {
+				const mountPoint = folders.length === 1 ? WORKSPACE_MOUNT_POINT : `${WORKSPACES_MOUNT_POINT}/${folder.name}`;
+				preopens[mountPoint] = await wasm2.preview3.loadDirectoryCapability(wasm2.createVSCodeDirectoryHandle(folder.uri));
 			}
 		}
-
 		const stdioIn = stdio.in;
 		const terminal = STDIN_CAPABLE.has(command) && !fileFound && stdioIn?.kind === 'terminal' ? stdioIn.terminal : undefined;
 
 		const component = await this.getCoreUtils();
+		const abort = new AbortController();
+		const ctrlC = terminalOf(stdio)?.onDidCtrlC(() => abort.abort());
+		try {
+			return await this.run(wasm2, component, newArgs, preopens, stdio, terminal, abort);
+		} catch (error) {
+			if (abort.signal.aborted) {
+				return EXIT_CODE_INTERRUPTED;
+			}
+			throw error;
+		} finally {
+			ctrlC?.dispose();
+		}
+	}
+
+	private run(wasm2: IWasm2, component: Preview3ComponentFactory<Record<string, unknown>>, newArgs: string[], preopens: Record<string, unknown>, stdio: Stdio, terminal: WasmPseudoterminal | undefined, abort: AbortController): Promise<number> {
 		return wasm2.preview3.runCommand(
 			component,
 			this.getCoreModuleLoader(),
@@ -153,7 +168,7 @@ export class CoreUtils {
 					// relative arguments to absolute ones above, so the guest
 					// never needs its own cwd for that.
 					initialCwd: '/',
-					stdin: { blockingRead: terminal !== undefined ? readlineFrom(terminal) : () => new Uint8Array() },
+					stdin: { blockingRead: terminal !== undefined ? readlineFrom(terminal, abort.signal) : () => new Uint8Array() },
 					stdout: { write: writeTo(stdio, 'out') },
 					stderr: { write: writeTo(stdio, 'err') }
 				},
@@ -161,32 +176,57 @@ export class CoreUtils {
 					adapter: await wasm2.preview3.createFilesystemAdapter(),
 					preopens
 				}
-			})
+			}),
+			{ signal: abort.signal }
 		);
 	}
 }
 
-/** A `blockingRead` that reads one line at a time from a real terminal. */
-function readlineFrom(terminal: WasmPseudoterminal): () => Promise<Uint8Array> {
+function terminalOf(stdio: Stdio): WasmPseudoterminal | undefined {
+	for (const descriptor of [stdio.in, stdio.out, stdio.err]) {
+		if (descriptor?.kind === 'terminal') {
+			return descriptor.terminal;
+		}
+	}
+	return undefined;
+}
+
+// `readline()` throws when a read is already pending, so a read that lost a race
+// must be reused by the next caller instead of being started again.
+const pendingLines = new WeakMap<WasmPseudoterminal, Promise<string>>();
+
+function nextLine(terminal: WasmPseudoterminal): Promise<string> {
+	let pending = pendingLines.get(terminal);
+	if (pending === undefined) {
+		pending = terminal.readline().finally(() => pendingLines.delete(terminal));
+		pendingLines.set(terminal, pending);
+	}
+	return pending;
+}
+
+/** A `blockingRead` that reads one line at a time from a real terminal and ends when `signal` aborts. */
+function readlineFrom(terminal: WasmPseudoterminal, signal: AbortSignal): () => Promise<Uint8Array> {
 	return async () => {
-		// WasmPseudoterminalImpl's readline() already resolves on Ctrl+C, but
-		// treats it as submitting an empty line rather than ending input.
-		// Racing our own listener lets Ctrl+C end input instead. That also
-		// gives a reliable fallback to unblock a stuck read - see the class
-		// comment's note on Ctrl+D handling.
-		let ctrlCSubscription: { dispose(): void } | undefined;
-		const ctrlC = new Promise<string>(resolve => {
-			ctrlCSubscription = terminal.onDidCtrlC(() => resolve(''));
+		let onAbort: (() => void) | undefined;
+		const aborted = new Promise<null>(resolve => {
+			onAbort = () => resolve(null);
+			if (signal.aborted) {
+				resolve(null);
+			} else {
+				signal.addEventListener('abort', onAbort, { once: true });
+			}
 		});
-		const line = await Promise.race([terminal.readline(), ctrlC]);
-		ctrlCSubscription?.dispose();
-		if (line === '') {
+		let line: string | null;
+		try {
+			line = await Promise.race([nextLine(terminal), aborted]);
+		} finally {
+			signal.removeEventListener('abort', onAbort!);
+		}
+		if (line === null || line === '') {
 			throw { tag: 'closed' };
 		}
-		// WasmPseudoterminalImpl.readline() inconsistently includes the
-		// trailing newline. It depends on whether the line was already
-		// buffered, or the read was still pending when Enter was pressed.
-		// Normalize rather than always appending one - that would double it.
+		// WasmPseudoterminalImpl.readline() includes the trailing newline only when the
+		// read was pending as Enter was pressed. Add it when it is missing.
 		const normalized = line.endsWith('\n') ? line : `${line}\n`;
 		return new TextEncoder().encode(normalized);
 	};
