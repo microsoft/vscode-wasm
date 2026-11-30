@@ -7,11 +7,12 @@ import { ExtensionContext, commands } from 'vscode';
 
 import { Wasm } from '@vscode/wasm-wasi/v1';
 
+import { ApiLoader } from './api';
 import { CoreUtils } from './coreUtils';
 import { WebShell } from './webShell';
 import { WebShellContributions } from './webShellContributions';
 
-export async function activate(context: ExtensionContext): Promise<void> {
+export async function activate(context: ExtensionContext): Promise<ApiLoader> {
 	const wasm: Wasm = await Wasm.load();
 	await WebShell.initialize(wasm, WebShellContributions);
 	new CoreUtils(context).contributeHandlers(WebShell);
@@ -20,6 +21,8 @@ export async function activate(context: ExtensionContext): Promise<void> {
 		const webShell = new WebShell(wasm, '/workspace');
 		void webShell.runCommandLoop();
 	});
+
+	return new ApiLoader(context);
 }
 
 export function deactivate(): Promise<void> {

@@ -29,6 +29,12 @@
 	],
 	"main": "./dist/desktop/extension.js",
 	"browser": "./dist/web/extension.js",
+	"exports": {
+		"./client": {
+			"types": "./lib/common/client.d.ts",
+			"default": "./lib/common/client.js"
+		}
+	},
 	"activationEvents": [],
 	"contributes": {
 		"commands": [
