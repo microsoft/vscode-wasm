@@ -93,14 +93,7 @@ describe('Webshell coreutils (wasip3)', () => {
 	});
 
 	it('delivers stdin lines in order through an async blockingRead, even when reads are slow', async () => {
-		// Regression test: blockingRead's declared type is synchronous, but
-		// its caller (preview3-shim's `pull()`) actually awaits it. An async
-		// function works as a result. Unlike a thread-blocking Atomics.wait
-		// bridge, it doesn't starve the microtask queue a pending stdout
-		// write needs to deliver its bytes. Without this, writing "hello"
-		// would stall until the *second* blockingRead call resolves (see
-		// .agents/ for the full writeup). This test asserts it doesn't, by
-		// recording when each read starts versus when output arrives.
+		// Regression: output written before the next read must arrive before that read resolves.
 		const component = await import(componentPath) as Preview3ComponentFactory<Record<string, unknown>>;
 		const lines = ['hello', 'world'];
 		const events: string[] = [];

@@ -54,22 +54,12 @@ const COMMANDS: Record<string, { filesystem: boolean; addCwd: boolean }> = {
 const STDIN_CAPABLE = new Set(['basenc', 'cat', 'comm', 'expand', 'head', 'tail', 'unexpand', 'wc']);
 
 /**
- * Runs the Webshell's coreutils as a wasip3 component through
- * `@vscode/wasm-wasi/v2`'s Preview 3 surface.
+ * Runs the Webshell's coreutils as a wasip3 component.
  *
- * `createWasiPreview3ImportScope`'s `stdin.blockingRead` is declared as
- * synchronous, but its real caller (preview3-shim's `pull()`) awaits it.
- * An async function reading from `WasmPseudoterminal.readline()` works
- * correctly as a result. It never starves the event loop a pending
- * stdout write needs to deliver its bytes.
+ * Stdin reads are asynchronous, so a pending read never blocks stdout delivery.
  *
- * An earlier version of this file bridged stdin with a thread-blocking
- * `Atomics.wait` instead, to satisfy what looked like a hard synchronous
- * contract. That stalled writes until the next read resolved. See
- * `.agents/` for the full writeup.
- *
- * Known limitation: `readline()` resolving with `''` is ambiguous between "stdin is
- * closed" and "an empty line that was already buffered". Both are treated as end of input.
+ * Known limitation: `readline()` resolving with `''` means either closed stdin or an
+ * already buffered empty line. Both end input.
  */
 export class CoreUtils {
 
@@ -91,10 +81,7 @@ export class CoreUtils {
 	private async getCoreUtils(): Promise<Preview3ComponentFactory<Record<string, unknown>>> {
 		if (this.coreUtils === undefined) {
 			const uri = Uri.joinPath(this.context.extensionUri, 'wasm', 'coreutils-preview3', 'coreutils.js');
-			// A template, not a literal. This avoids tsc requiring the
-			// generated module (gitignored, built on demand - see
-			// bin/build-coreutils-preview3.sh) to exist just to typecheck
-			// this file.
+			// A template keeps tsc from requiring the generated, gitignored module (see bin/build-coreutils-preview3.sh).
 			const loaded: Promise<Preview3ComponentFactory<Record<string, unknown>>> = import(`${uri.toString()}`);
 			// A failed import must not stay cached.
 			loaded.catch(() => { this.coreUtils = undefined; });
@@ -162,11 +149,8 @@ export class CoreUtils {
 				cli: {
 					arguments: newArgs,
 					environment: {},
-					// Deliberately not the shell's cwd. When a component's initial
-					// cwd exactly equals a preopen's mount name, path resolution
-					// breaks even for absolute paths under it. We already resolve
-					// relative arguments to absolute ones above, so the guest
-					// never needs its own cwd for that.
+					// Not the shell's cwd: a cwd equal to a preopen's mount name breaks path resolution.
+					// Relative arguments are already made absolute above.
 					initialCwd: '/',
 					stdin: { blockingRead: terminal !== undefined ? readlineFrom(terminal, abort.signal) : () => new Uint8Array() },
 					stdout: { write: writeTo(stdio, 'out') },

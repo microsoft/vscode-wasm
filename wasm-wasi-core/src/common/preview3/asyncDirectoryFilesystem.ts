@@ -98,7 +98,7 @@ export class InMemoryDirectoryHandle implements AsyncDirectoryHandle {
 	}
 
 	async writeFile(name: string, content: Uint8Array): Promise<void> {
-		this.files.set(name, content);
+		this.files.set(name, content.slice());
 	}
 
 	async getOrCreateDirectory(name: string): Promise<InMemoryDirectoryHandle> {
@@ -110,7 +110,11 @@ export class InMemoryDirectoryHandle implements AsyncDirectoryHandle {
 		return directory;
 	}
 
-	async remove(name: string, _options: { recursive: boolean }): Promise<void> {
+	async remove(name: string, options: { recursive: boolean }): Promise<void> {
+		const directory = this.directories.get(name);
+		if (directory !== undefined && !options.recursive && (directory.files.size > 0 || directory.directories.size > 0)) {
+			throw new Error(`Directory not empty: ${name}`);
+		}
 		this.files.delete(name);
 		this.directories.delete(name);
 	}
@@ -200,12 +204,9 @@ async function writeEntries(handle: AsyncDirectoryHandle, dir: Record<string, Fi
  * VS Code's workspace fs, ...), for hosts `@bytecodealliance/preview2-shim`
  * and `@bytecodealliance/preview3-shim` don't ship an adapter for directly.
  *
- * Every guest-facing `Descriptor` operation is delegated to
- * `InMemoryFilesystemAdapter` and stays synchronous; only the initial load
- * (`loadAsyncDirectoryCapability`) and the final `dispose()` round-trip to
- * the host. Unlike `OpfsFilesystemAdapter`, writes are not persisted until
- * `dispose()`, which writes back only changed files - appropriate for this package's one-shot-process model, where
- * every command gets a fresh import scope disposed when it exits.
+ * Guest-facing `Descriptor` operations run synchronously against `InMemoryFilesystemAdapter`.
+ * Only the initial load and `dispose()` reach the host, where only changed files are written.
+ * This suits one-shot commands, each with its own import scope disposed at exit.
  *
  * Symlinks and advisory locking are not supported, since most async
  * directory hosts (including VS Code's workspace fs) don't expose either.

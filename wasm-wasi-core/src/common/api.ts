@@ -596,17 +596,10 @@ export interface Wasm2 extends Wasm {
 }
 
 /**
- * `preview3/` only type-checks as a `module: Node16` import from this
- * CommonJS file when its own build settings (`module: ESNext`,
- * `moduleResolution: Bundler`) apply - a literal dynamic `import('./preview3/...')`
- * makes tsc try to resolve its declaration output under Node16 rules
- * instead, which fails deep in `@bytecodealliance/*`'s own type-only
- * imports. Casting the specifier to `string` keeps the string literal
- * esbuild needs to statically bundle this import (see
- * `previewShimBrowserDistPlugin` in `bin/esbuild.js`), while making the
- * argument no longer a bare string-literal AST node, so tsc skips its
- * special dynamic-import module resolution and types the result as `any` -
- * same as a plain runtime `import()` would see it.
+ * Loads the ES module `preview3/` on first use.
+ *
+ * The `as string` cast keeps esbuild's static import (see `previewShimBrowserDistPlugin` in
+ * `bin/esbuild.js`) and stops tsc from resolving the module under Node16 rules, where it fails.
  */
 function loadPreview3Module(): Promise<any> {
 	return import('./preview3/index.js' as string);

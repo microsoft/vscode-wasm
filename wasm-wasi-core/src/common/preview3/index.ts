@@ -10,6 +10,9 @@ export type { AsyncDirectoryCapability, AsyncDirectoryEntry, AsyncDirectoryHandl
 export { DeviceDriverFilesystemAdapter, loadDeviceDriverCapability } from './deviceDriverFilesystemAdapter.js';
 export type { DeviceDriverCapability, DriverLike } from './deviceDriverFilesystemAdapter.js';
 
+const WASI_P3_VERSION = '0.3.0';
+const WASI_P2_VERSION = '0.2.12';
+
 export type CoreModuleLoader = (path: string) => WebAssembly.Module | Promise<WebAssembly.Module>;
 export type Preview3CliConfig = Omit<BrowserCliConfig, 'stdin' | 'stdout' | 'stderr'> & {
 	stdin: { blockingRead(len: bigint): Uint8Array | Promise<Uint8Array> };
@@ -46,21 +49,13 @@ export function createWasiPreview3ImportScope<TCapability>(
 	cliShim._setArgs(options.cli.arguments ?? []);
 	cliShim._setEnv(options.cli.environment ?? {});
 	cliShim._setCwd(options.cli.initialCwd ?? '/');
-	// preview3-shim's own types declare a synchronous blockingRead. Its real
-	// caller (`readableFromPreview2Input`'s `pull()`) awaits it, so a
-	// Promise-returning handler also works at runtime. That lets a host
-	// bridge to a real async source directly, with no `Atomics.wait`
-	// thread-blocking needed to satisfy the declared sync contract.
+	// The shim types `blockingRead` as synchronous, but its caller awaits it, so a Promise works.
 	cliShim._setStdin(options.cli.stdin as unknown as NonNullable<BrowserCliConfig['stdin']>);
 	cliShim._setStdout(options.cli.stdout);
 	cliShim._setStderr(options.cli.stderr);
 	const fs = filesystemShim.createFilesystem(options.filesystem);
-	// Some wasip3 toolchains (e.g. getrandom, and wasi-libc's stderr path)
-	// still lower to wasi 0.2 interfaces rather than their 0.3 equivalents.
-	// Within one core module, both versions collapse to the same unversioned
-	// import name. The merged object below must expose both shapes.
-	// cliShim's stderr setters above already target the preview2-shim
-	// singletons cliCompatShim reads from.
+	// Some wasip3 toolchains still lower stderr and random to wasi 0.2. Both versions share
+	// one unversioned import name, so those two objects expose both shapes.
 	const stderr = { ...cliShim.stderr, ...cliCompatShim.stderr };
 	const randomRandom = { ...random.random, ...randomCompatShim.random };
 	const imports = {
@@ -92,41 +87,23 @@ export function createWasiPreview3ImportScope<TCapability>(
 		'wasi:sockets/types': sockets.types,
 	};
 	// JCO types retain interface versions, while generated runtime lookups omit them.
-	const versionedImports = Object.assign(imports, {
-		'wasi:cli/environment@0.3.0': imports['wasi:cli/environment'],
-		'wasi:cli/exit@0.3.0': imports['wasi:cli/exit'],
-		'wasi:cli/stderr@0.3.0': cliShim.stderr,
-		'wasi:cli/stderr@0.2.12': cliCompatShim.stderr,
-		'wasi:cli/stdin@0.3.0': imports['wasi:cli/stdin'],
-		'wasi:cli/stdout@0.3.0': imports['wasi:cli/stdout'],
-		'wasi:cli/terminal-input@0.3.0': imports['wasi:cli/terminal-input'],
-		'wasi:cli/terminal-output@0.3.0': imports['wasi:cli/terminal-output'],
-		'wasi:cli/terminal-stderr@0.3.0': imports['wasi:cli/terminal-stderr'],
-		'wasi:cli/terminal-stdin@0.3.0': imports['wasi:cli/terminal-stdin'],
-		'wasi:cli/terminal-stdout@0.3.0': imports['wasi:cli/terminal-stdout'],
-		'wasi:cli/types@0.3.0': imports['wasi:cli/types'],
-		'wasi:clocks/monotonic-clock@0.3.0': imports['wasi:clocks/monotonic-clock'],
-		'wasi:clocks/system-clock@0.3.0': imports['wasi:clocks/system-clock'],
-		'wasi:clocks/types@0.3.0': imports['wasi:clocks/types'],
-		'wasi:filesystem/preopens@0.3.0': imports['wasi:filesystem/preopens'],
-		'wasi:filesystem/types@0.3.0': imports['wasi:filesystem/types'],
-		'wasi:http/client@0.3.0': imports['wasi:http/client'],
-		'wasi:http/handler@0.3.0': imports['wasi:http/handler'],
-		'wasi:http/types@0.3.0': imports['wasi:http/types'],
-		'wasi:io/error@0.2.12': ioCompatShim.error,
-		'wasi:io/streams@0.2.12': ioCompatShim.streams,
-		'wasi:random/insecure-seed@0.3.0': imports['wasi:random/insecure-seed'],
-		'wasi:random/insecure@0.3.0': imports['wasi:random/insecure'],
-		'wasi:random/random@0.3.0': random.random,
-		'wasi:random/random@0.2.12': randomCompatShim.random,
-		'wasi:sockets/ip-name-lookup@0.3.0': imports['wasi:sockets/ip-name-lookup'],
-		'wasi:sockets/types@0.3.0': imports['wasi:sockets/types'],
-	});
+	const versionedImports: Record<string, unknown> = { ...imports };
+	for (const [name, value] of Object.entries(imports)) {
+		if (!name.startsWith('wasi:io/')) {
+			versionedImports[`${name}@${WASI_P3_VERSION}`] = value;
+		}
+	}
+	// The unversioned entries merge both shims. Versioned names must point at one shim.
+	versionedImports[`wasi:cli/stderr@${WASI_P3_VERSION}`] = cliShim.stderr;
+	versionedImports[`wasi:random/random@${WASI_P3_VERSION}`] = random.random;
+	versionedImports[`wasi:cli/stderr@${WASI_P2_VERSION}`] = cliCompatShim.stderr;
+	versionedImports[`wasi:io/error@${WASI_P2_VERSION}`] = ioCompatShim.error;
+	versionedImports[`wasi:io/streams@${WASI_P2_VERSION}`] = ioCompatShim.streams;
+	versionedImports[`wasi:random/random@${WASI_P2_VERSION}`] = randomCompatShim.random;
 
 	return {
 		imports: versionedImports,
-		// Drain any stdout/stderr writes the component started but didn't await;
-		// without this, bytes written just before exit can be lost.
+		// Drains unawaited stdout and stderr writes, which would otherwise be lost at exit.
 		dispose: async () => {
 			try {
 				await cliShim._shutdown();
