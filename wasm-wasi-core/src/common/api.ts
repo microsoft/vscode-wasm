@@ -10,9 +10,9 @@ import { FileDescriptors } from './fileDescriptor';
 import { WasmRootFileSystemImpl } from './fileSystem';
 import WasiKernel from './kernel';
 import { MemoryFileSystem as MemoryFileSystemImpl } from './memoryFileSystemDriver';
-import { WasiProcess as InternalWasiProcess } from './process';
-import { ReadableStream, WritableStream, WritableStreamEOT } from './streams';
-import { WasmPseudoterminalImpl } from './terminal';
+import { WasiProcess as InternalWasiProcess } from './preview1/process';
+import { ReadableStream, WritableStream, WritableStreamEOT } from './preview1/streams';
+import { WasmPseudoterminalImpl } from './preview1/terminal';
 
 export interface Environment {
 	[key: string]: string;

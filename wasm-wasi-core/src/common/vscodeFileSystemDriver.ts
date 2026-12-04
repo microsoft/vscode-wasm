@@ -10,7 +10,7 @@ import { u64, size } from './baseTypes';
 import {
 	fdstat, filestat, Rights, fd, rights, fdflags, Filetype, WasiError, Errno, filetype, Whence,
 	lookupflags, timestamp, fstflags, oflags, Oflags, filesize, Fdflags, inode, Lookupflags
-} from './wasi';
+} from './preview1/wasi';
 import { BigInts, code2Wasi } from './converter';
 import { BaseFileDescriptor, FdProvider, FileDescriptor } from './fileDescriptor';
 import { NoSysDeviceDriver, ReaddirEntry, FileSystemDeviceDriver, DeviceId, WritePermDeniedDeviceDriver, DeviceDriverKind } from './deviceDriver';

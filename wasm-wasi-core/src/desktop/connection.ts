@@ -6,8 +6,8 @@
 import { MessagePort, Worker } from 'worker_threads';
 
 import RAL from '../common/ral';
-import { HostConnection } from '../common/host';
-import type { ServiceMessage, WorkerMessage } from '../common/connection';
+import { HostConnection } from '../common/preview1/host';
+import type { ServiceMessage, WorkerMessage } from '../common/preview1/connection';
 
 export abstract class NodeHostConnection extends HostConnection {
 
