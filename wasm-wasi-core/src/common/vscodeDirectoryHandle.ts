@@ -34,7 +34,7 @@ class VscodeDirectoryHandle implements AsyncDirectoryHandle {
 	async list(): Promise<AsyncDirectoryEntry[]> {
 		const entries = await workspace.fs.readDirectory(this.uri);
 		return entries
-			.filter(([, type]) => (type & (FileType.File | FileType.Directory)) !== 0)
+			.filter(([, type]) => (type & FileType.SymbolicLink) === 0 && (type & (FileType.File | FileType.Directory)) !== 0)
 			.map(([name, type]) => ({ name, isDirectory: (type & FileType.Directory) !== 0 }));
 	}
 

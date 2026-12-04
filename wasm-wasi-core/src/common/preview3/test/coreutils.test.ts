@@ -1,6 +1,7 @@
 import { strict as assert } from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
+import { pathToFileURL } from 'node:url';
 import { describe, it } from 'mocha';
 
 import { AsyncDirectoryFilesystemAdapter, createWasiPreview3ImportScope, loadAsyncDirectoryCapability, runPreview3Command } from '../index.js';
@@ -23,11 +24,14 @@ import { FakeDirectory } from './fixtures/fakeAsyncDirectory.js';
 // Must run with fixtures/browser-conditions-loader.mjs and
 // --experimental-wasm-jspi; see smoke.test.ts and the package's test script.
 describe('Webshell coreutils (wasip3)', () => {
-	const wasmDir = path.join(process.cwd(), 'src/common/test/fixtures/coreutils-wasm');
+	const wasmDir = path.join(process.cwd(), 'src/common/preview3/test/fixtures/coreutils-wasm');
 	const componentPath = path.join(wasmDir, 'coreutils.js');
 
 	async function run<TCapability>(args: string[], filesystem: Preview3ImportScopeOptions<TCapability>['filesystem'], initialCwd = '/'): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-		const component = await import(componentPath) as Preview3ComponentFactory<Record<string, unknown>>;
+		// A drive-letter path (e.g. `C:\...`) built on Windows is not a valid URL scheme, which
+		// a bare dynamic `import()` requires - convert through `pathToFileURL` first so this
+		// works on every platform the fixture can be built on.
+		const component = await import(pathToFileURL(componentPath).href) as Preview3ComponentFactory<Record<string, unknown>>;
 
 		let stdout = '';
 		let stderr = '';
@@ -94,7 +98,7 @@ describe('Webshell coreutils (wasip3)', () => {
 
 	it('delivers stdin lines in order through an async blockingRead, even when reads are slow', async () => {
 		// Regression: output written before the next read must arrive before that read resolves.
-		const component = await import(componentPath) as Preview3ComponentFactory<Record<string, unknown>>;
+		const component = await import(pathToFileURL(componentPath).href) as Preview3ComponentFactory<Record<string, unknown>>;
 		const lines = ['hello', 'world'];
 		const events: string[] = [];
 		let stdout = '';

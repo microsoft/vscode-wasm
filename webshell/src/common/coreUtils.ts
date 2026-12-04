@@ -4,78 +4,119 @@
  *--------------------------------------------------------------------------------------------*/
 import { ExtensionContext, Uri, workspace } from 'vscode';
 
-import type { Stdio, WasmPseudoterminal } from '@vscode/wasm-wasi/v1';
+import type { RootFileSystem, Stdio, WasmPseudoterminal } from '@vscode/wasm-wasi/v1';
 import { Wasm2, type IWasm2 } from '@vscode/wasm-wasi/v2';
 import type { CoreModuleLoader, Preview3ComponentFactory } from '@vscode/wasm-wasi/v2';
 
 import RAL from './ral';
-import { writeTo } from './stdio';
+import { nextLine, writeTo } from './stdio';
 import { HandlerTarget } from './types';
+import { WebShell } from './webShell';
 
-const WORKSPACE_MOUNT_POINT = '/workspace';
-const WORKSPACES_MOUNT_POINT = '/workspaces';
 const EXIT_CODE_INTERRUPTED = 130;
 
 /**
  * Commands dispatched through the busybox-style wasip3 coreutils component,
- * and whether each needs the workspace filesystem mounted.
+ * whether each needs the workspace filesystem mounted, and whether it can
+ * change that filesystem's structure (as opposed to just file content).
  *
  * `ls`/`dir`/`vdir` also get `cwd` appended when called with no path
  * argument.
  */
-const COMMANDS: Record<string, { filesystem: boolean; addCwd: boolean }> = {
-	basenc: { filesystem: true, addCwd: false },
-	cat: { filesystem: true, addCwd: false },
-	comm: { filesystem: true, addCwd: false },
-	cp: { filesystem: true, addCwd: false },
-	date: { filesystem: false, addCwd: false },
-	dir: { filesystem: true, addCwd: true },
-	echo: { filesystem: false, addCwd: false },
-	expand: { filesystem: true, addCwd: false },
-	factor: { filesystem: false, addCwd: false },
-	head: { filesystem: true, addCwd: false },
-	ls: { filesystem: true, addCwd: true },
-	mkdir: { filesystem: true, addCwd: false },
-	mv: { filesystem: true, addCwd: false },
-	printenv: { filesystem: false, addCwd: false },
-	realpath: { filesystem: true, addCwd: false },
-	rm: { filesystem: true, addCwd: false },
-	rmdir: { filesystem: true, addCwd: false },
-	sleep: { filesystem: false, addCwd: false },
-	tail: { filesystem: true, addCwd: false },
-	touch: { filesystem: true, addCwd: false },
-	unexpand: { filesystem: true, addCwd: false },
-	unlink: { filesystem: true, addCwd: false },
-	vdir: { filesystem: true, addCwd: true },
-	wc: { filesystem: true, addCwd: false }
+const COMMANDS: Record<string, { filesystem: boolean; addCwd: boolean; mutatesFilesystem: boolean }> = {
+	basenc: { filesystem: true, addCwd: false, mutatesFilesystem: false },
+	cat: { filesystem: true, addCwd: false, mutatesFilesystem: false },
+	comm: { filesystem: true, addCwd: false, mutatesFilesystem: false },
+	cp: { filesystem: true, addCwd: false, mutatesFilesystem: true },
+	date: { filesystem: false, addCwd: false, mutatesFilesystem: false },
+	dir: { filesystem: true, addCwd: true, mutatesFilesystem: false },
+	echo: { filesystem: false, addCwd: false, mutatesFilesystem: false },
+	expand: { filesystem: true, addCwd: false, mutatesFilesystem: false },
+	factor: { filesystem: false, addCwd: false, mutatesFilesystem: false },
+	head: { filesystem: true, addCwd: false, mutatesFilesystem: false },
+	ls: { filesystem: true, addCwd: true, mutatesFilesystem: false },
+	mkdir: { filesystem: true, addCwd: false, mutatesFilesystem: true },
+	mv: { filesystem: true, addCwd: false, mutatesFilesystem: true },
+	printenv: { filesystem: false, addCwd: false, mutatesFilesystem: false },
+	realpath: { filesystem: true, addCwd: false, mutatesFilesystem: false },
+	rm: { filesystem: true, addCwd: false, mutatesFilesystem: true },
+	rmdir: { filesystem: true, addCwd: false, mutatesFilesystem: true },
+	sleep: { filesystem: false, addCwd: false, mutatesFilesystem: false },
+	tail: { filesystem: true, addCwd: false, mutatesFilesystem: false },
+	touch: { filesystem: true, addCwd: false, mutatesFilesystem: true },
+	unexpand: { filesystem: true, addCwd: false, mutatesFilesystem: false },
+	unlink: { filesystem: true, addCwd: false, mutatesFilesystem: true },
+	vdir: { filesystem: true, addCwd: true, mutatesFilesystem: false },
+	wc: { filesystem: true, addCwd: false, mutatesFilesystem: false }
 };
-
-/** Commands that fall back to reading stdin when given no file operand (standard Unix convention). */
-const STDIN_CAPABLE = new Set(['basenc', 'cat', 'comm', 'expand', 'head', 'tail', 'unexpand', 'wc']);
 
 /**
  * Runs the Webshell's coreutils as a wasip3 component.
  *
  * Stdin reads are asynchronous, so a pending read never blocks stdout delivery.
- *
- * Known limitation: `readline()` resolving with `''` means either closed stdin or an
- * already buffered empty line. Both end input.
  */
 export class CoreUtils {
 
 	private readonly context: ExtensionContext;
 	private coreUtils: Promise<Preview3ComponentFactory<Record<string, unknown>>> | undefined;
+	// Reused across commands that only read the filesystem: `loadDeviceDriverCapability`
+	// walks the whole mounted tree up front, so rebuilding it for every `cat`/`ls` makes
+	// even a single small file cost O(entire workspace). Dropped whenever a coreutils command
+	// might have changed the structure it describes (see `mutatesFilesystem`), whenever a raw
+	// filesystem watcher observes *any* change under a workspace folder - a VS Code editor
+	// save, another extension, a Preview 1 process, a direct `workspace.fs` call, all the same
+	// as an external one, none of which fire the higher-level `workspace.onDid*Files` events -
+	// or after a failed dispose, so the next command rebuilds a fresh one instead of reusing a
+	// stale or possibly-corrupted one. The capability also caches file sizes and modification
+	// times, so content-only changes (`onDidChange`) must invalidate it too, not just
+	// create/delete/rename.
+	private filesystemBridge: { rootFileSystem: RootFileSystem; adapter: unknown; capability: unknown } | undefined;
+	// Bumped by every invalidation, so `getFilesystemBridge` can tell whether one happened
+	// while it was still building a bridge (see there).
+	private filesystemGeneration = 0;
 
 	constructor(context: ExtensionContext) {
 		this.context = context;
+		const watcher = workspace.createFileSystemWatcher('**/*');
+		context.subscriptions.push(
+			watcher,
+			watcher.onDidCreate(() => this.invalidateFilesystemBridge()),
+			watcher.onDidDelete(() => this.invalidateFilesystemBridge()),
+			watcher.onDidChange(() => this.invalidateFilesystemBridge()),
+			// The workspace filesystem watcher above never fires for this: registering or
+			// unregistering a command mutates the `/usr/bin` memory mount directly, not through
+			// `workspace.fs`.
+			WebShell.onDidChangeCommands(() => this.invalidateFilesystemBridge())
+		);
+	}
+
+	private invalidateFilesystemBridge(): void {
+		this.filesystemBridge = undefined;
+		this.filesystemGeneration++;
 	}
 
 	public contributeHandlers(target: HandlerTarget): void {
-		for (const [name, { filesystem, addCwd }] of Object.entries(COMMANDS)) {
-			target.registerCommandHandler(name, async (command, args, cwd, stdio) => {
-				return this.execute(command, args, cwd, filesystem, addCwd, stdio);
+		for (const [name, { filesystem, addCwd, mutatesFilesystem }] of Object.entries(COMMANDS)) {
+			target.registerCommandHandler(name, async (command, args, cwd, stdio, rootFileSystem) => {
+				return this.execute(command, args, cwd, filesystem, addCwd, mutatesFilesystem, stdio, rootFileSystem);
 			});
 		}
+	}
+
+	private async getFilesystemBridge(wasm2: IWasm2, rootFileSystem: RootFileSystem): Promise<{ adapter: unknown; capability: unknown }> {
+		if (this.filesystemBridge?.rootFileSystem === rootFileSystem) {
+			return this.filesystemBridge;
+		}
+		// Captured before the (possibly long) walk below: an invalidation arriving while it's
+		// in flight must still take effect, even though the walk started before - and did not
+		// see - whatever change triggered it. Caching the result anyway would otherwise un-do
+		// the invalidation this build raced with, hiding it from every later command.
+		const generation = this.filesystemGeneration;
+		const bridge = await wasm2.preview3.createDeviceDriverFilesystemAdapterForRootFileSystem(rootFileSystem);
+		if (this.filesystemGeneration === generation) {
+			this.filesystemBridge = { rootFileSystem, ...bridge };
+		}
+		return bridge;
 	}
 
 	private async getCoreUtils(): Promise<Preview3ComponentFactory<Record<string, unknown>>> {
@@ -90,77 +131,127 @@ export class CoreUtils {
 		return this.coreUtils;
 	}
 
+	// Compiling a .wasm core module (unlike importing the generated JS wrapper cached in
+	// `coreUtils`) is itself the expensive step; cached by name so repeated commands reuse the
+	// same compiled module instead of recompiling the same binaries on every invocation. A
+	// failed compile is dropped so the next command retries instead of failing forever.
+	private readonly coreModules = new Map<string, Promise<WebAssembly.Module>>();
+
 	private getCoreModuleLoader(): CoreModuleLoader {
 		const extensionUri = this.context.extensionUri;
-		return (name: string) => RAL().webAssembly.compile(Uri.joinPath(extensionUri, 'wasm', 'coreutils-preview3', name));
+		return (name: string) => {
+			let compiled = this.coreModules.get(name);
+			if (compiled === undefined) {
+				compiled = RAL().webAssembly.compile(Uri.joinPath(extensionUri, 'wasm', 'coreutils-preview3', name));
+				compiled.catch(() => { this.coreModules.delete(name); });
+				this.coreModules.set(name, compiled);
+			}
+			return compiled;
+		};
 	}
 
-	private async execute(command: string, args: string[], cwd: string, needsFilesystem: boolean, addCwd: boolean, stdio: Stdio): Promise<number> {
-		const wasm2 = await Wasm2.load();
-
-		let newArgs = args;
-		let fileFound = false;
-		if (needsFilesystem) {
-			const path = RAL().path;
-			newArgs = args.map(arg => {
-				if (arg.startsWith('-')) {
-					return arg;
-				}
-				fileFound = true;
-				return path.isAbsolute(arg) ? arg : path.join(cwd, arg);
-			});
-			if (!fileFound && addCwd) {
-				newArgs = [...newArgs, cwd];
-			}
-		}
-		newArgs = [command, ...newArgs];
-
-		const preopens: Record<string, unknown> = {};
-		if (needsFilesystem) {
-			const folders = workspace.workspaceFolders ?? [];
-			for (const folder of folders) {
-				const mountPoint = folders.length === 1 ? WORKSPACE_MOUNT_POINT : `${WORKSPACES_MOUNT_POINT}/${folder.name}`;
-				preopens[mountPoint] = await wasm2.preview3.loadDirectoryCapability(wasm2.createVSCodeDirectoryHandle(folder.uri));
-			}
-		}
-		const stdioIn = stdio.in;
-		const terminal = STDIN_CAPABLE.has(command) && !fileFound && stdioIn?.kind === 'terminal' ? stdioIn.terminal : undefined;
-
-		const component = await this.getCoreUtils();
+	private async execute(command: string, args: string[], cwd: string, needsFilesystem: boolean, addCwd: boolean, mutatesFilesystem: boolean, stdio: Stdio, rootFileSystem: RootFileSystem): Promise<number> {
+		// Registered before the first await: `Wasm2.load()` and `getCoreUtils()` below can
+		// each take a while on first use, and a Ctrl+C pressed during that startup window must
+		// still cancel the command once it actually runs, not just clear the terminal's input.
 		const abort = new AbortController();
-		const ctrlC = terminalOf(stdio)?.onDidCtrlC(() => abort.abort());
+		const ptyTerminal = terminalOf(stdio);
+		const ctrlC = ptyTerminal?.onDidCtrlC(() => abort.abort());
+		// Closing the terminal (e.g. the user closes the tab mid-`cat`) never fires Ctrl+C, so
+		// without this the guest's stdin read is never released - it keeps holding the shared
+		// Preview 3 queue (see `runPreview3Command`), blocking coreutils commands in every
+		// other terminal indefinitely.
+		const closed = ptyTerminal?.onDidCloseTerminal(() => abort.abort());
 		try {
-			return await this.run(wasm2, component, newArgs, preopens, stdio, terminal, abort);
+			const wasm2 = await Wasm2.load();
+
+			let newArgs = args;
+			let fileFound = false;
+			let stdinOperandFound = false;
+			if (needsFilesystem) {
+				const path = RAL().path;
+				newArgs = args.map(arg => {
+					if (arg === '-') {
+						stdinOperandFound = true;
+						return arg;
+					}
+					if (arg.startsWith('-')) {
+						return arg;
+					}
+					fileFound = true;
+					return path.isAbsolute(arg) ? arg : path.join(cwd, arg);
+				});
+				if (!fileFound && !stdinOperandFound && addCwd) {
+					newArgs = [...newArgs, cwd];
+				}
+			}
+			newArgs = [command, ...newArgs];
+
+			// Not predicted from the command name or operands: an interactive command outside
+			// `STDIN_CAPABLE`'s old list, such as `cp -i`/`mv -i`/`rm -i` confirming an overwrite,
+			// reads stdin too even though it always has a file operand. Any terminal supplied is
+			// given to the component unconditionally - a command that never calls `blockingRead`
+			// never consumes anything from it either way.
+			const stdioIn = stdio.in;
+			const terminal = stdioIn?.kind === 'terminal' ? stdioIn.terminal : undefined;
+
+			const component = await this.getCoreUtils();
+			// `runCommand` (via `run` below) rejects immediately if `abort.signal` is already
+			// aborted, so a Ctrl+C during the startup awaits above still prevents the command
+			// from ever instantiating, instead of letting it run uncancelled to completion.
+			const exitCode = await this.run(wasm2, component, newArgs, needsFilesystem ? rootFileSystem : undefined, stdio, terminal, abort);
+			// A command can finish cooperatively on its own after Ctrl+C (e.g. `readlineFrom`
+			// reporting EOF lets `cat` return normally) without ever throwing, so a successful
+			// result must still be treated as interrupted if the signal fired.
+			return abort.signal.aborted ? EXIT_CODE_INTERRUPTED : exitCode;
 		} catch (error) {
+			// A failure might have left the cached bridge's capability (structure snapshot)
+			// out of sync with the host, or the adapter in a partially disposed state.
+			this.invalidateFilesystemBridge();
 			if (abort.signal.aborted) {
 				return EXIT_CODE_INTERRUPTED;
 			}
 			throw error;
 		} finally {
+			if (mutatesFilesystem) {
+				// The cached capability's directory structure was snapshotted at load time;
+				// a command that just changed it must not let the next command reuse it.
+				this.invalidateFilesystemBridge();
+			}
 			ctrlC?.dispose();
+			closed?.dispose();
 		}
 	}
 
-	private run(wasm2: IWasm2, component: Preview3ComponentFactory<Record<string, unknown>>, newArgs: string[], preopens: Record<string, unknown>, stdio: Stdio, terminal: WasmPseudoterminal | undefined, abort: AbortController): Promise<number> {
+	private run(wasm2: IWasm2, component: Preview3ComponentFactory<Record<string, unknown>>, newArgs: string[], rootFileSystem: RootFileSystem | undefined, stdio: Stdio, terminal: WasmPseudoterminal | undefined, abort: AbortController): Promise<number> {
 		return wasm2.preview3.runCommand(
 			component,
 			this.getCoreModuleLoader(),
-			async () => wasm2.preview3.createImportScope({
-				cli: {
-					arguments: newArgs,
-					environment: {},
-					// Not the shell's cwd: a cwd equal to a preopen's mount name breaks path resolution.
-					// Relative arguments are already made absolute above.
-					initialCwd: '/',
-					stdin: { blockingRead: terminal !== undefined ? readlineFrom(terminal, abort.signal) : () => new Uint8Array() },
-					stdout: { write: writeTo(stdio, 'out') },
-					stderr: { write: writeTo(stdio, 'err') }
-				},
-				filesystem: {
-					adapter: await wasm2.preview3.createFilesystemAdapter(),
-					preopens
-				}
-			}),
+			async () => {
+				// Bridged onto the shell's live `RootFileSystem` driver, so commands see the
+				// same mounts (workspace folders, /usr/bin, extension contributions) `cd`
+				// already sees, read on demand instead of snapshotting file content up front.
+				// Cached across read-only commands; see `filesystemBridge`.
+				const { adapter, capability } = rootFileSystem !== undefined
+					? await this.getFilesystemBridge(wasm2, rootFileSystem)
+					: { adapter: await wasm2.preview3.createFilesystemAdapter(), capability: undefined };
+				return wasm2.preview3.createImportScope({
+					cli: {
+						arguments: newArgs,
+						environment: {},
+						// Not the shell's cwd: a cwd equal to a preopen's mount name breaks path resolution.
+						// Relative arguments are already made absolute above.
+						initialCwd: '/',
+						stdin: { blockingRead: terminal !== undefined ? readlineFrom(terminal, abort.signal) : closedBlockingRead },
+						stdout: { write: writeTo(stdio, 'out') },
+						stderr: { write: writeTo(stdio, 'err') }
+					},
+					filesystem: {
+						adapter,
+						preopens: capability !== undefined ? { '/': capability } : {}
+					}
+				});
+			},
 			{ signal: abort.signal }
 		);
 	}
@@ -175,17 +266,11 @@ function terminalOf(stdio: Stdio): WasmPseudoterminal | undefined {
 	return undefined;
 }
 
-// `readline()` throws when a read is already pending, so a read that lost a race
-// must be reused by the next caller instead of being started again.
-const pendingLines = new WeakMap<WasmPseudoterminal, Promise<string>>();
-
-function nextLine(terminal: WasmPseudoterminal): Promise<string> {
-	let pending = pendingLines.get(terminal);
-	if (pending === undefined) {
-		pending = terminal.readline().finally(() => pendingLines.delete(terminal));
-		pendingLines.set(terminal, pending);
-	}
-	return pending;
+/** When there is no terminal to read from, stdin is immediately at EOF. The shim only treats
+ * a thrown `{ tag: 'closed' }` as EOF, not an empty buffer, so a reader (e.g. `factor` with no
+ * arguments) would otherwise loop forever re-reading nothing. */
+function closedBlockingRead(): never {
+	throw { tag: 'closed' };
 }
 
 /** A `blockingRead` that reads one line at a time from a real terminal and ends when `signal` aborts. */
@@ -209,9 +294,10 @@ function readlineFrom(terminal: WasmPseudoterminal, signal: AbortSignal): () => 
 		if (line === null || line === '') {
 			throw { tag: 'closed' };
 		}
-		// WasmPseudoterminalImpl.readline() includes the trailing newline only when the
-		// read was pending as Enter was pressed. Add it when it is missing.
-		const normalized = line.endsWith('\n') ? line : `${line}\n`;
-		return new TextEncoder().encode(normalized);
+		// `WasmPseudoterminalImpl.readline()` already includes a line's own terminator, and
+		// deliberately omits it for a partial line submitted via Ctrl+D with no Enter - adding
+		// one here would turn that partial input into what looks like a complete line (e.g.
+		// typing `abc` then Ctrl+D into `wc -l` must count zero lines, not one).
+		return new TextEncoder().encode(line);
 	};
 }

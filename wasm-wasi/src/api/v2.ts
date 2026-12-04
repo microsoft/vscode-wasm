@@ -8,7 +8,7 @@ import { Extension, extensions as Extensions } from 'vscode';
 import semverParse = require('semver/functions/parse');
 import semverSatisfies = require('semver/functions/satisfies');
 
-import type { Wasm } from './v1';
+import type { RootFileSystem, Wasm } from './v1';
 
 export type { Wasm } from './v1';
 
@@ -99,6 +99,13 @@ export interface Preview3Namespace {
 	 * Preview 3 component can share one live filesystem backend.
 	 */
 	createDeviceDriverFilesystemAdapter(uri: import('vscode').Uri): Promise<{ adapter: unknown; capability: unknown }>;
+
+	/**
+	 * A `{ adapter, capability }` pair like `createDeviceDriverFilesystemAdapter`, but backed by
+	 * the `FileSystemDeviceDriver` behind an already-created `RootFileSystem` rather than one
+	 * looked up by `Uri`, so a command can share a wasip1 root's live mounts.
+	 */
+	createDeviceDriverFilesystemAdapterForRootFileSystem(rootFileSystem: RootFileSystem): Promise<{ adapter: unknown; capability: unknown }>;
 }
 
 /**
@@ -106,7 +113,11 @@ export interface Preview3Namespace {
  * only by `Wasm2.load()`; `Wasm.load()` (from `./v1`) keeps returning a
  * plain `Wasm` with unchanged behavior.
  */
-export interface IWasm2 extends Wasm {
+export interface IWasm2 extends Omit<Wasm, 'versions'> {
+	// `Wasm`'s own `versions` field is misspelled (`apt` instead of `api`); the actual runtime
+	// value has always had `api`, so redeclaring it here - rather than inheriting the typo'd
+	// shape - lets `Wasm2.api().versions.api` type-check without a cast.
+	readonly versions: { api: number; extension: string };
 	readonly preview3: Preview3Namespace;
 	createVSCodeDirectoryHandle(uri: import('vscode').Uri): AsyncDirectoryHandle;
 }

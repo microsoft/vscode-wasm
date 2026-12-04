@@ -31,8 +31,8 @@
 	"browser": "./dist/web/extension.js",
 	"exports": {
 		"./client": {
-			"types": "./lib/common/client.d.ts",
-			"default": "./lib/common/client.js"
+			"types": "./dist/client.d.ts",
+			"default": "./dist/client.js"
 		}
 	},
 	"activationEvents": [],
@@ -46,7 +46,7 @@
 		]
 	},
 	"dependencies": {
-		"@vscode/wasm-wasi": "0.13.0-pre.1"
+		"@vscode/wasm-wasi": "^1.0.3"
 	},
 	"devDependencies": {
 		"@types/vscode": "1.88.0"
@@ -58,7 +58,7 @@
 		"watch": "tsc -b tsconfig.json -w",
 		"clean": "rimraf lib && rimraf dist",
 		"lint": "eslint src",
-		"esbuild": "node ./bin/esbuild.js",
+		"esbuild": "node ./bin/esbuild.js && shx cp lib/common/client.d.ts lib/common/api.d.ts lib/common/types.d.ts dist/",
 		"build:coreutils": "bash ./bin/build-coreutils-preview3.sh"
 	}
 }

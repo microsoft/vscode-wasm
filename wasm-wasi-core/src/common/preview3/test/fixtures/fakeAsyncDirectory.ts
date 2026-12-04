@@ -27,11 +27,15 @@ export class FakeDirectory implements AsyncDirectoryHandle {
 		if (file === undefined) {
 			throw new Error(`No such file: ${name}`);
 		}
-		return file;
+		// Copied: a real host (vscode.workspace.fs.readFile, OPFS, ...) never hands back the
+		// same array its own storage is backed by, so tests here must not either - otherwise
+		// an in-memory adapter mutating its loaded copy in place could corrupt this fake host's
+		// "on-disk" content directly, masking bugs a real host would actually surface.
+		return file.slice();
 	}
 
 	async writeFile(name: string, content: Uint8Array): Promise<void> {
-		this.files.set(name, content);
+		this.files.set(name, content.slice());
 	}
 
 	async getOrCreateDirectory(name: string): Promise<FakeDirectory> {
@@ -43,7 +47,11 @@ export class FakeDirectory implements AsyncDirectoryHandle {
 		return directory;
 	}
 
-	async remove(name: string, _options: { recursive: boolean }): Promise<void> {
+	async remove(name: string, options: { recursive: boolean }): Promise<void> {
+		const directory = this.directories.get(name);
+		if (directory !== undefined && !options.recursive && (directory.files.size > 0 || directory.directories.size > 0)) {
+			throw new Error(`Directory not empty: ${name}`);
+		}
 		this.files.delete(name);
 		this.directories.delete(name);
 	}

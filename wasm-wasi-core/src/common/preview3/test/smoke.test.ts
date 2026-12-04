@@ -1,6 +1,7 @@
 import { strict as assert } from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
+import { pathToFileURL } from 'node:url';
 import { describe, it } from 'mocha';
 
 import { createWasiPreview3ImportScope, runPreview3Command } from '../index.js';
@@ -24,7 +25,7 @@ import { InMemoryFilesystemAdapter } from '@bytecodealliance/preview2-shim/files
 // wins their "node" export condition, which has no stream/filesystem
 // adapters.
 describe('WASI Preview 3 smoke test', () => {
-	const wasmDir = path.join(process.cwd(), 'src/common/test/fixtures/hello/wasm');
+	const wasmDir = path.join(process.cwd(), 'src/common/preview3/test/fixtures/hello/wasm');
 	const componentPath = path.join(wasmDir, 'p3hello.js');
 
 	it('runs a transpiled component and captures its stdout', async function () {
@@ -33,7 +34,10 @@ describe('WASI Preview 3 smoke test', () => {
 			return;
 		}
 
-		const component = await import(componentPath) as Preview3ComponentFactory<Record<string, unknown>>;
+		// A drive-letter path (e.g. `C:\...`) built on Windows is not a valid URL scheme, which
+		// a bare dynamic `import()` requires - convert through `pathToFileURL` first so this
+		// works on every platform the fixture can be built on.
+		const component = await import(pathToFileURL(componentPath).href) as Preview3ComponentFactory<Record<string, unknown>>;
 
 		let output = '';
 		const scope = createWasiPreview3ImportScope({

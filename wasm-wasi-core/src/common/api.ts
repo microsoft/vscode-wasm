@@ -578,6 +578,16 @@ export interface Preview3Namespace {
 	 * at call time. See `preview3/deviceDriverFilesystemAdapter.ts`.
 	 */
 	createDeviceDriverFilesystemAdapter(uri: Uri): Promise<{ adapter: unknown; capability: unknown }>;
+
+	/**
+	 * A `{ adapter, capability }` pair like `createDeviceDriverFilesystemAdapter`, but backed by
+	 * the exact `FileSystemDeviceDriver` behind an already-created `RootFileSystem` (e.g. from
+	 * `createRootFileSystem`) rather than one looked up by `Uri`. Mount the result at `/` to give
+	 * a Preview 3 component the same live mounts - workspace folders, `MemoryFileSystem`
+	 * mounts, extension-contributed directories - that a wasip1 mount of `rootFileSystem`
+	 * already has.
+	 */
+	createDeviceDriverFilesystemAdapterForRootFileSystem(rootFileSystem: RootFileSystem): Promise<{ adapter: unknown; capability: unknown }>;
 }
 
 /**
@@ -640,6 +650,12 @@ const preview3Namespace: Preview3Namespace = {
 	},
 	async createDeviceDriverFilesystemAdapter(uri: Uri) {
 		const driver = await WasiKernel.getOrCreateFileSystemByDescriptor(WasiKernel.deviceDrivers, { kind: 'vscodeFileSystem', uri, mountPoint: '/' });
+		const mod = await loadPreview3Module();
+		const capability = await mod.loadDeviceDriverCapability(driver);
+		return { adapter: new mod.DeviceDriverFilesystemAdapter(), capability };
+	},
+	async createDeviceDriverFilesystemAdapterForRootFileSystem(rootFileSystem: RootFileSystem) {
+		const driver = (rootFileSystem as WasmRootFileSystemImpl).getDeviceDriverFacade();
 		const mod = await loadPreview3Module();
 		const capability = await mod.loadDeviceDriverCapability(driver);
 		return { adapter: new mod.DeviceDriverFilesystemAdapter(), capability };
