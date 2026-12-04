@@ -16,7 +16,7 @@ import RAL from '../common/ral';
 import {
 	Errno, errno, fd, fdflags, Fdflags, fdstat, filesize, filestat, Filetype, filetype, fstflags, Fstflags, inode,
 	lookupflags, Lookupflags, oflags, Oflags, Rights, rights, timestamp, WasiError, Whence
-} from '../common/wasi';
+} from '../common/preview1/wasi';
 
 const _DirectoryBaseRights: rights = Rights.fd_fdstat_set_flags | Rights.path_create_directory |
 	Rights.path_create_file | Rights.path_link_source | Rights.path_link_target | Rights.path_open |

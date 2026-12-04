@@ -4,10 +4,10 @@
  *--------------------------------------------------------------------------------------------*/
 import { Uri } from 'vscode';
 
-import type { WasmPseudoterminal } from './api';
-import type { size } from './baseTypes';
-import { CharacterDeviceDriver, DeviceDriverKind, DeviceId, NoSysDeviceDriver } from './deviceDriver';
-import { BaseFileDescriptor, FileDescriptor } from './fileDescriptor';
+import type { WasmPseudoterminal } from '../api';
+import type { size } from '../baseTypes';
+import { CharacterDeviceDriver, DeviceDriverKind, DeviceId, NoSysDeviceDriver } from '../deviceDriver';
+import { BaseFileDescriptor, FileDescriptor } from '../fileDescriptor';
 import { fd, fdflags, fdstat, filestat, Filetype, Rights, rights } from './wasi';
 
 const TerminalBaseRights: rights = Rights.fd_read | Rights.fd_fdstat_set_flags | Rights.fd_write |

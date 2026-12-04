@@ -5,7 +5,7 @@
 
 import { Uri } from 'vscode';
 
-import { Errno, WasiError } from '../wasi';
+import { Errno, WasiError } from '../preview1/wasi';
 import { DeviceDriverKind, DeviceId, FileSystemDeviceDriver, NoSysDeviceDriver } from '../deviceDriver';
 import { FileDescriptor } from '../fileDescriptor';
 

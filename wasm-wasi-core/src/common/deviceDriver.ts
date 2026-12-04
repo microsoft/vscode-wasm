@@ -9,7 +9,7 @@ import { FdProvider, FileDescriptor } from './fileDescriptor';
 import {
 	advise, Errno, fd, fdflags, fdstat, filedelta, filesize, filestat, filetype,
 	fstflags, lookupflags, oflags, rights, timestamp, WasiError, whence
-} from './wasi';
+} from './preview1/wasi';
 
 export type DeviceId = bigint;
 

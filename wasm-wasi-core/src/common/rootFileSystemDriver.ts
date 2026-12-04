@@ -6,8 +6,8 @@
 import { Uri } from 'vscode';
 import { DeviceDriver, DeviceDriverKind, DeviceId, FileSystemDeviceDriver, NoSysDeviceDriver, ReaddirEntry, WritePermDeniedDeviceDriver } from './deviceDriver';
 import { BaseFileDescriptor, FdProvider, FileDescriptor } from './fileDescriptor';
-import { WasiError, Filetype, fdstat, filestat, fstflags, lookupflags, oflags, rights, fdflags, fd, Rights, inode } from './wasi';
-import { Errno } from './wasi';
+import { WasiError, Filetype, fdstat, filestat, fstflags, lookupflags, oflags, rights, fdflags, fd, Rights, inode } from './preview1/wasi';
+import { Errno } from './preview1/wasi';
 import RAL from './ral';
 
 const DirectoryBaseRights: rights = Rights.fd_fdstat_set_flags | Rights.path_create_directory |

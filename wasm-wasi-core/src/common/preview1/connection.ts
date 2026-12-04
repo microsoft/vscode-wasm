@@ -2,9 +2,9 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-/// <reference path="../../typings/webAssemblyCommon.d.ts" preserve="true" />
+/// <reference path="../../../typings/webAssemblyCommon.d.ts" preserve="true" />
 
-import { ptr, u32 } from './baseTypes';
+import { ptr, u32 } from '../baseTypes';
 
 export namespace Offsets {
 	export const lock_size = 4;

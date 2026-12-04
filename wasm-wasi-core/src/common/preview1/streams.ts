@@ -4,9 +4,9 @@
  *--------------------------------------------------------------------------------------------*/
 import { Disposable, Event, EventEmitter } from 'vscode';
 
-import type { Readable, Writable } from './api';
+import type { Readable, Writable } from '../api';
 import { CapturedPromise } from './promises';
-import RAL from './ral';
+import RAL from '../ral';
 
 export class DestroyError extends Error {
 	constructor() {
