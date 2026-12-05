@@ -5,9 +5,9 @@
 import RIL from '../ril';
 RIL.install();
 
-import { WorkerMessage } from '../../common/connection';
-import { CapturedPromise } from '../../common/promises';
-import { WasiService } from '../../common/service';
+import { WorkerMessage } from '../../common/preview1/connection';
+import { CapturedPromise } from '../../common/preview1/promises';
+import { WasiService } from '../../common/preview1/service';
 import { WorkspaceContent, cleanupTmp, cleanupWorkspaceContent, createTmp, createWasiService, createWorkspaceContent } from '../../common/test/index';
 import { ConsoleMessage, TestSetupMessage, TestsDoneMessage } from '../../common/test/messages';
 

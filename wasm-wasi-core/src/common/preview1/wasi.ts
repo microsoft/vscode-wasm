@@ -8,7 +8,7 @@
  * https://github.com/WebAssembly/WASI/blob/main/phases/snapshot/docs.md
  *--------------------------------------------------------------------------------------------*/
 
-import { byte, bytes, cstring, ptr, s64, size, u16, u32, u64, u8 } from './baseTypes';
+import { byte, bytes, cstring, ptr, s64, size, u16, u32, u64, u8 } from '../baseTypes';
 import {
 	ArgumentTransfer,
 	ArgumentsTransfer,

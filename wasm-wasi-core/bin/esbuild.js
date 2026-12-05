@@ -20,6 +20,34 @@ const assertResolvePlugin = {
 	},
 };
 
+// @bytecodealliance/preview2-shim and preview3-shim only work against the
+// browser-shaped filesystem/cli adapter model. esbuild's `conditions` option
+// can select "browser" for a `platform: 'browser'` build, but for
+// `platform: 'node'` (the desktop build), esbuild - like Node.js itself -
+// always prefers "node" first, regardless of `conditions`.
+//
+// This plugin resolves both packages straight to their browser dist,
+// bypassing platform-based condition selection entirely, so the desktop
+// build gets the same adapter model as the web one.
+/** @type esbuild.Plugin */
+const previewShimBrowserDistPlugin = {
+	name: 'preview-shim-browser-dist',
+	setup(build) {
+		const packages = ['@bytecodealliance/preview2-shim', '@bytecodealliance/preview3-shim'];
+		for (const pkg of packages) {
+			build.onResolve({ filter: new RegExp(`^${pkg}(/.*)?$`) }, (args) => {
+				const subpath = args.path.slice(pkg.length); // '' or '/sub/path'
+				// `require.resolve(pkg)` picks the "node" condition's entry - that's
+				// the whole problem this plugin works around. Its path is still
+				// enough to find the package root, without resolving exports again.
+				const entry = require.resolve(pkg, { paths: [args.resolveDir] });
+				const packageRoot = entry.slice(0, entry.indexOf(`${path.sep}dist${path.sep}`));
+				const file = subpath === '' ? 'index' : subpath.slice(1);
+				return { path: path.join(packageRoot, 'dist', 'browser', `${file}.js`) };
+			});
+		}
+	},
+};
 
 /**
  * @typedef {import('esbuild').BuildOptions} BuildOptions
@@ -40,6 +68,7 @@ const webOptions = {
 	outfile: 'dist/web/extension.js',
 	format: 'cjs',
 	...sharedWebOptions,
+	plugins: [previewShimBrowserDistPlugin],
 };
 
 /** @type BuildOptions */
@@ -97,6 +126,7 @@ const desktopOptions = {
 	outfile: 'dist/desktop/extension.js',
 	format: 'cjs',
 	...sharedDesktopOptions,
+	plugins: [previewShimBrowserDistPlugin],
 };
 
 /** @type BuildOptions */

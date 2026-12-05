@@ -1,0 +1,9 @@
+[package]
+name = "p3hello"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "p3hello"
+path = "src/main.rs"

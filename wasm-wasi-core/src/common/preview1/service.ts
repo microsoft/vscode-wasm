@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import * as vscode from 'vscode';
 
-import RAL from './ral';
+import RAL from '../ral';
 import {
 	advise,
 	args_get, args_sizes_get, Ciovec, ciovec, Clockid, clockid, clock_res_get, clock_time_get, dircookie, Dirent, dirent, environ_get, environ_sizes_get, errno,
@@ -17,13 +17,13 @@ import {
 } from './wasi';
 import { Offsets, TraceMessage, TraceSummaryMessage, WasiCallMessage, WorkerDoneMessage, WorkerMessage, WorkerReadyMessage } from './connection';
 import { WasiFunction, WasiFunctions, WasiFunctionSignature } from './wasiMeta';
-import { byte, bytes, cstring, ptr, size, u32, u64 } from './baseTypes';
-import { FileDescriptor, FileDescriptors } from './fileDescriptor';
-import { DeviceDriver, FileSystemDeviceDriver, ReaddirEntry } from './deviceDriver';
-import { BigInts, code2Wasi } from './converter';
-import { ProcessOptions } from './api';
-import { DeviceDrivers } from './kernel';
-import { RootFileSystemDeviceDriver } from './rootFileSystemDriver';
+import { byte, bytes, cstring, ptr, size, u32, u64 } from '../baseTypes';
+import { FileDescriptor, FileDescriptors } from '../fileDescriptor';
+import { DeviceDriver, FileSystemDeviceDriver, ReaddirEntry } from '../deviceDriver';
+import { BigInts, code2Wasi } from '../converter';
+import { ProcessOptions } from '../api';
+import { DeviceDrivers } from '../kernel';
+import { RootFileSystemDeviceDriver } from '../rootFileSystemDriver';
 import { CapturedPromise } from './promises';
 
 export abstract class ServiceConnection {

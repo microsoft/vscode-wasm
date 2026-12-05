@@ -2,8 +2,8 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { byte, bytes, cstring, ptr, size, u32, u64 } from './baseTypes';
-import RAL from './ral';
+import { byte, bytes, cstring, ptr, size, u32, u64 } from '../baseTypes';
+import RAL from '../ral';
 import { Advise, Clockid, Errno, Fdflags, Fdstat, Filestat, Filetype, Fstflags, Lookupflags, Oflags, Prestat, Sdflags, Whence, advise, ciovec, clockid, dircookie, dirent, errno, event, exitcode, fd, fdflags, fdstat, filedelta, filesize, filestat, fstflags, iovec, lookupflags, oflags, prestat, rights, sdflags, subscription, timestamp, whence } from './wasi';
 
 namespace wasi {

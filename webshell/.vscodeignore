@@ -11,6 +11,9 @@ typings/**
 .gitignore
 contributing.md
 **/*.ts
+!dist/client.d.ts
+!dist/api.d.ts
+!dist/types.d.ts
 **/*.map
 **/tsconfig.json
 **/tsconfig.base.json

@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { cstring, ptr, size, u32, u64, u8 } from './baseTypes';
+import { cstring, ptr, size, u32, u64, u8 } from '../baseTypes';
 import { Offsets, WorkerMessage } from './connection';
 import { TraceMessage } from './trace';
 import {

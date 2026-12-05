@@ -6,12 +6,12 @@
 import { Uri, workspace } from 'vscode';
 import { DeviceDriverKind, DeviceId, FileSystemDeviceDriver, NoSysDeviceDriver, ReaddirEntry, ReadonlyFileSystemDeviceDriver, WritePermDeniedDeviceDriver } from '../common/deviceDriver';
 import { BaseFileDescriptor, FdProvider, FileDescriptor } from '../common/fileDescriptor';
-import { Fdflags, Filetype, Lookupflags, Oflags, Whence, fdstat, filesize, filestat, inode, lookupflags, oflags } from '../common/wasi';
-import { Errno } from '../common/wasi';
-import { WasiError } from '../common/wasi';
-import { fdflags } from '../common/wasi';
-import { fd } from '../common/wasi';
-import { Rights, rights } from '../common/wasi';
+import { Fdflags, Filetype, Lookupflags, Oflags, Whence, fdstat, filesize, filestat, inode, lookupflags, oflags } from '../common/preview1/wasi';
+import { Errno } from '../common/preview1/wasi';
+import { WasiError } from '../common/preview1/wasi';
+import { fdflags } from '../common/preview1/wasi';
+import { fd } from '../common/preview1/wasi';
+import { Rights, rights } from '../common/preview1/wasi';
 import { BigInts } from '../common/converter';
 import { size, u64 } from '../common/baseTypes';
 

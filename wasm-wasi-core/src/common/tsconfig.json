@@ -29,6 +29,8 @@
         "."
     ],
     "exclude": [
-        "test"
+        "test",
+        "preview2",
+        "preview3"
     ]
 }

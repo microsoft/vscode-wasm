@@ -7,12 +7,12 @@ import { Uri } from 'vscode';
 
 import RAL from './ral';
 import { Filetype as ApiFiletype, RootFileSystem } from './api';
-import { Errno, Filestat, Filetype, Lookupflags, WasiError, Filetype as WasiFiletype, errno, fd, fdflags, filetype, inode, rights } from './wasi';
+import { Errno, Filestat, Filetype, Lookupflags, WasiError, Filetype as WasiFiletype, errno, fd, fdflags, filetype, inode, rights } from './preview1/wasi';
 import { RootFileSystemDeviceDriver } from './rootFileSystemDriver';
 import { DeviceDrivers, RootFileSystemInfo } from './kernel';
 import { DeviceDriver, FileSystemDeviceDriver } from './deviceDriver';
 import { BaseFileDescriptor, FileDescriptor, FileDescriptors } from './fileDescriptor';
-import { FileSystemService } from './service';
+import { FileSystemService } from './preview1/service';
 
 export namespace Filetypes {
 	export function from(filetype: filetype): ApiFiletype {
@@ -271,6 +271,65 @@ export class WasmRootFileSystemImpl implements RootFileSystem {
 
 	getVirtualRootFileSystem(): RootFileSystemDeviceDriver | undefined {
 		return this.virtualFileSystem;
+	}
+
+	/**
+	 * A `FileSystemDeviceDriver` facade that routes every operation to the driver
+	 * that actually owns the file descriptor it's given, by `deviceId` - the way
+	 * `FileSystemService` dispatches wasip1 syscalls.
+	 *
+	 * Needed because this root's own driver only handles descriptors it created
+	 * itself (e.g. the prestat root, or a virtual directory entry between mount
+	 * points). Crossing into an actual mount point (`path_open` resolving into
+	 * `/workspace`, say) returns a descriptor owned by *that* mount's driver, and
+	 * every later call against it (`fd_readdir`, `fd_pread`, `fd_close`, ...) must
+	 * go to that same driver, not back to this root's.
+	 */
+	getDeviceDriverFacade(): FileSystemDeviceDriver {
+		const root = this.virtualFileSystem ?? this.singleFileSystem!;
+		const deviceDrivers = this.deviceDrivers;
+		const driverFor = (fileDescriptor: FileDescriptor): FileSystemDeviceDriver => {
+			const driver = deviceDrivers.get(fileDescriptor.deviceId);
+			return FileSystemDeviceDriver.is(driver) ? driver : root;
+		};
+		// `path_open` resolving onto a mount's own root (e.g. opening `/workspace` itself,
+		// which `rootFileSystemDriver.ts`'s `findNode` resolves to that mount's path '.')
+		// hands back the driver's permanent root reference the same way `fd_create_prestat_fd`
+		// does, without incrementing any refcount for it. `fd_close`ing it would still
+		// decrement one it never acquired, breaking that mount's *next* open. Descriptors
+		// crossing into a different driver than the one `path_open` was called against are
+		// tracked here and never actually closed, the same way the top-level root isn't.
+		const borrowedMountRoots = new WeakSet<FileDescriptor>();
+		return {
+			...root,
+			fd_close: fileDescriptor => borrowedMountRoots.has(fileDescriptor) ? Promise.resolve() : driverFor(fileDescriptor).fd_close(fileDescriptor),
+			fd_filestat_get: (fileDescriptor, result) => driverFor(fileDescriptor).fd_filestat_get(fileDescriptor, result),
+			fd_readdir: fileDescriptor => driverFor(fileDescriptor).fd_readdir(fileDescriptor),
+			fd_pread: (fileDescriptor, offset, buffers) => driverFor(fileDescriptor).fd_pread(fileDescriptor, offset, buffers),
+			fd_pwrite: (fileDescriptor, offset, buffers) => driverFor(fileDescriptor).fd_pwrite(fileDescriptor, offset, buffers),
+			fd_filestat_set_size: (fileDescriptor, size) => driverFor(fileDescriptor).fd_filestat_set_size(fileDescriptor, size),
+			path_filestat_get: (fileDescriptor, flags, path, result) => driverFor(fileDescriptor).path_filestat_get(fileDescriptor, flags, path, result),
+			path_open: async (fileDescriptor, dirflags, path, oflags, fs_rights_base, fs_rights_inheriting, fdflags, fdProvider) => {
+				const sourceDriver = driverFor(fileDescriptor);
+				const result = await sourceDriver.path_open(fileDescriptor, dirflags, path, oflags, fs_rights_base, fs_rights_inheriting, fdflags, fdProvider);
+				if (driverFor(result) !== sourceDriver) {
+					borrowedMountRoots.add(result);
+				}
+				return result;
+			},
+			path_create_directory: (fileDescriptor, path) => driverFor(fileDescriptor).path_create_directory(fileDescriptor, path),
+			path_unlink_file: (fileDescriptor, path) => driverFor(fileDescriptor).path_unlink_file(fileDescriptor, path),
+			path_remove_directory: (fileDescriptor, path) => driverFor(fileDescriptor).path_remove_directory(fileDescriptor, path),
+			path_rename: (fileDescriptor, old_path, newFileDescriptor, new_path) => {
+				const driver = driverFor(fileDescriptor);
+				if (driver !== driverFor(newFileDescriptor)) {
+					throw new WasiError(Errno.xdev);
+				}
+				return driver.path_rename(fileDescriptor, old_path, newFileDescriptor, new_path);
+			},
+			// The prestat root is always this root's own descriptor, never a mount's.
+			fd_create_prestat_fd: fd => root.fd_create_prestat_fd(fd)
+		};
 	}
 
 	async toVSCode(path: string): Promise<Uri | undefined> {

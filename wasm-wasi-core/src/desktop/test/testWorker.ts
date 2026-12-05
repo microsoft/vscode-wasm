@@ -14,8 +14,8 @@ import { glob } from 'glob';
 import { TestSetup, TestSetupMessage, TestsDoneMessage } from '../../common/test/messages';
 import TestEnvironment from '../../common/test/testEnvironment';
 import { NodeHostConnection } from '../connection';
-import { ServiceMessage } from '../../common/connection';
-import { CapturedPromise } from '../../common/promises';
+import { ServiceMessage } from '../../common/preview1/connection';
+import { CapturedPromise } from '../../common/preview1/promises';
 
 class TestNodeHostConnection extends NodeHostConnection {
 
