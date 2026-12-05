@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import { Terminal, commands, window } from 'vscode';
 
-import { ExtensionLocationDescriptor, Filetype, MemoryFileSystem, MountPointDescriptor, RootFileSystem, Stdio, Wasm, WasmPseudoterminal } from '@vscode/wasm-wasi/v1';
+import { ExtensionLocationDescriptor, Filetype, MemoryFileSystem, MountPointDescriptor, PseudoterminalState, RootFileSystem, Stdio, Wasm, WasmPseudoterminal } from '@vscode/wasm-wasi/v1';
 
 import RAL from './ral';
 import { CommandHandler } from './types';
@@ -91,11 +91,18 @@ export class WebShell {
 		while (true) {
 			void this.pty.prompt(this.getPrompt());
 			const line = await this.pty.readline();
+			if (line.length === 0) {
+				// Ctrl+D at an empty prompt: exit the shell, like a real terminal.
+				await this.pty.write('\r\n');
+				this.terminal.dispose();
+				return;
+			}
 			await this.pty.write(vscSeq('C')); // Command executed
 			const { command, args } = this.parseCommand(line);
 			if (command.trim().length === 0) {
 				continue; // no-op
 			}
+			this.pty.setState(PseudoterminalState.busy);
 			let exitCode: number;
 			switch (command) {
 				case 'exit':
@@ -124,6 +131,9 @@ export class WebShell {
 					}
 					break;
 			}
+			// A command may have closed stdin reading its own input (e.g. `cat`
+			// ending on Ctrl+D); reset state before the next prompt reads again.
+			this.pty.setState(PseudoterminalState.idle);
 			await this.pty.write(vscSeq(`E;${line}`)); // Command line
 			await this.pty.write(vscSeq(`D;${exitCode}`)); // Command finished
 		}

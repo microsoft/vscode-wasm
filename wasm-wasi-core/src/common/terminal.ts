@@ -303,8 +303,10 @@ export class WasmPseudoterminalImpl implements WasmPseudoterminal {
 		this.state = state;
 		if (old !== state) {
 			if (state === PseudoterminalState.free || state === PseudoterminalState.idle) {
-				this.lineBuffer.clear();
-				this.lines = [];
+				// Only stdin's EOF flag resets here, not queued or partially typed input: a
+				// user typing a next command while the current one is still running (e.g.
+				// `echo next` during `sleep`) must have it run once that command finishes,
+				// not lose it just because the pseudoterminal returned to idle in between.
 				this.isStdInClosed = false;
 			}
 			this._onDidChangeState.fire({ old, new: state });
@@ -493,12 +495,15 @@ export class WasmPseudoterminalImpl implements WasmPseudoterminal {
 		this._onDidWrite.fire('\r\n');
 		const line = this.lineBuffer.getLine();
 		this.lineBuffer.clear();
-		this.lines.push(line);
+		// Always stored with its terminator: a bare '' in `this.lines`/from `readline()`
+		// must mean closed stdin with nothing buffered, never a blank line the user typed,
+		// or callers can't tell the two apart (see `handleEOT`).
+		this.lines.push(`${line}\n`);
 		if (this.commandHistory !== undefined) {
 			this.commandHistory.markExecuted();
 		}
 		if (this.readlineCallback !== undefined) {
-			const result = this.lines.shift()! + '\n';
+			const result = this.lines.shift()!;
 			this.readlineCallback(result);
 			this.readlineCallback = undefined;
 		}
@@ -511,8 +516,9 @@ export class WasmPseudoterminalImpl implements WasmPseudoterminal {
 		if (line.length > 0) {
 			this.lines.push(line);
 		}
-		if (this.readlineCallback !== undefined && this.lines.length > 0) {
-			const result = this.lines.shift()!;
+		if (this.readlineCallback !== undefined) {
+			// An empty result signals end of input to a pending reader.
+			const result = this.lines.length > 0 ? this.lines.shift()! : '';
 			this.readlineCallback(result);
 			this.readlineCallback = undefined;
 		}
