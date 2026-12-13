@@ -1,0 +1,237 @@
+{
+  "worlds": [
+    {
+      "name": "calculator",
+      "imports": {
+        "interface-0": {
+          "interface": {
+            "id": 0
+          }
+        },
+        "async-log": {
+          "function": {
+            "name": "async-log",
+            "kind": "async-freestanding",
+            "params": [
+              {
+                "name": "msg",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "sync-log": {
+          "function": {
+            "name": "sync-log",
+            "kind": "freestanding",
+            "params": [
+              {
+                "name": "msg",
+                "type": "string"
+              }
+            ]
+          }
+        }
+      },
+      "exports": {
+        "get": {
+          "function": {
+            "name": "get",
+            "kind": "async-freestanding",
+            "params": [],
+            "result": "string"
+          }
+        },
+        "put": {
+          "function": {
+            "name": "put",
+            "kind": "async-freestanding",
+            "params": [
+              {
+                "name": "value",
+                "type": "u32"
+              }
+            ]
+          }
+        },
+        "sync-calc": {
+          "function": {
+            "name": "sync-calc",
+            "kind": "freestanding",
+            "params": [
+              {
+                "name": "a",
+                "type": "u32"
+              }
+            ],
+            "result": "u32"
+          }
+        },
+        "interface-0": {
+          "interface": {
+            "id": 0
+          }
+        }
+      },
+      "package": 0
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "types",
+      "types": {
+        "engine": 0,
+        "pair": 1
+      },
+      "functions": {
+        "[constructor]engine": {
+          "name": "[constructor]engine",
+          "kind": {
+            "constructor": 0
+          },
+          "params": [
+            {
+              "name": "level",
+              "type": "u32"
+            }
+          ],
+          "result": 3
+        },
+        "[method]engine.send": {
+          "name": "[method]engine.send",
+          "kind": {
+            "method": 0
+          },
+          "params": [
+            {
+              "name": "self",
+              "type": 2
+            },
+            {
+              "name": "msg",
+              "type": "string"
+            }
+          ]
+        },
+        "[method]engine.fetch": {
+          "name": "[method]engine.fetch",
+          "kind": {
+            "async-method": 0
+          },
+          "params": [
+            {
+              "name": "self",
+              "type": 2
+            }
+          ],
+          "result": "u32"
+        },
+        "[method]engine.notify": {
+          "name": "[method]engine.notify",
+          "kind": {
+            "async-method": 0
+          },
+          "params": [
+            {
+              "name": "self",
+              "type": 2
+            },
+            {
+              "name": "msg",
+              "type": "string"
+            }
+          ]
+        },
+        "[static]engine.create": {
+          "name": "[static]engine.create",
+          "kind": {
+            "async-static": 0
+          },
+          "params": [],
+          "result": 3
+        },
+        "load": {
+          "name": "load",
+          "kind": "async-freestanding",
+          "params": [
+            {
+              "name": "name",
+              "type": "string"
+            }
+          ],
+          "result": 1
+        },
+        "sync-load": {
+          "name": "sync-load",
+          "kind": "freestanding",
+          "params": [
+            {
+              "name": "name",
+              "type": "string"
+            }
+          ],
+          "result": 1
+        }
+      },
+      "package": 0
+    }
+  ],
+  "types": [
+    {
+      "name": "engine",
+      "kind": "resource",
+      "owner": {
+        "interface": 0
+      }
+    },
+    {
+      "name": "pair",
+      "kind": {
+        "record": {
+          "fields": [
+            {
+              "name": "a",
+              "type": "u32"
+            },
+            {
+              "name": "b",
+              "type": "u32"
+            }
+          ]
+        }
+      },
+      "owner": {
+        "interface": 0
+      }
+    },
+    {
+      "name": null,
+      "kind": {
+        "handle": {
+          "borrow": 0
+        }
+      },
+      "owner": null
+    },
+    {
+      "name": null,
+      "kind": {
+        "handle": {
+          "own": 0
+        }
+      },
+      "owner": null
+    }
+  ],
+  "packages": [
+    {
+      "name": "vscode:test",
+      "interfaces": {
+        "types": 0
+      },
+      "worlds": {
+        "calculator": 0
+      }
+    }
+  ]
+}

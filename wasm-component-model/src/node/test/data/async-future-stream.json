@@ -1,0 +1,127 @@
+{
+  "worlds": [
+    {
+      "name": "calculator",
+      "imports": {
+        "interface-0": {
+          "interface": {
+            "id": 0
+          }
+        }
+      },
+      "exports": {
+        "run": {
+          "function": {
+            "name": "run",
+            "kind": "freestanding",
+            "params": [],
+            "result": 1
+          }
+        },
+        "wait": {
+          "function": {
+            "name": "wait",
+            "kind": "freestanding",
+            "params": [],
+            "result": 4
+          }
+        }
+      },
+      "package": 0
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "types",
+      "types": {
+        "point": 0
+      },
+      "functions": {
+        "consume": {
+          "name": "consume",
+          "kind": "freestanding",
+          "params": [
+            {
+              "name": "data",
+              "type": 1
+            }
+          ]
+        },
+        "produce": {
+          "name": "produce",
+          "kind": "freestanding",
+          "params": [],
+          "result": 2
+        },
+        "await-it": {
+          "name": "await-it",
+          "kind": "freestanding",
+          "params": [],
+          "result": 3
+        }
+      },
+      "package": 0
+    }
+  ],
+  "types": [
+    {
+      "name": "point",
+      "kind": {
+        "record": {
+          "fields": [
+            {
+              "name": "x",
+              "type": "u32"
+            },
+            {
+              "name": "y",
+              "type": "u32"
+            }
+          ]
+        }
+      },
+      "owner": {
+        "interface": 0
+      }
+    },
+    {
+      "name": null,
+      "kind": {
+        "stream": "u8"
+      },
+      "owner": null
+    },
+    {
+      "name": null,
+      "kind": {
+        "stream": 0
+      },
+      "owner": null
+    },
+    {
+      "name": null,
+      "kind": {
+        "future": "u32"
+      },
+      "owner": null
+    },
+    {
+      "name": null,
+      "kind": {
+        "future": "string"
+      },
+      "owner": null
+    }
+  ],
+  "packages": [
+    {
+      "name": "vscode:test",
+      "interfaces": {
+        "types": 0
+      },
+      "worlds": {
+        "calculator": 0
+      }
+    }
+  ]
+}

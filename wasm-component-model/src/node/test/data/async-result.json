@@ -1,0 +1,145 @@
+{
+  "worlds": [
+    {
+      "name": "calculator",
+      "imports": {
+        "interface-0": {
+          "interface": {
+            "id": 0
+          }
+        },
+        "error-code": {
+          "type": 1
+        }
+      },
+      "exports": {
+        "compute": {
+          "function": {
+            "name": "compute",
+            "kind": "async-freestanding",
+            "params": [],
+            "result": 2
+          }
+        },
+        "fetch-many": {
+          "function": {
+            "name": "fetch-many",
+            "kind": "async-freestanding",
+            "params": [
+              {
+                "name": "a",
+                "type": "u32"
+              },
+              {
+                "name": "b",
+                "type": "u32"
+              },
+              {
+                "name": "c",
+                "type": "string"
+              }
+            ],
+            "result": 3
+          }
+        },
+        "log-and-get": {
+          "function": {
+            "name": "log-and-get",
+            "kind": "async-freestanding",
+            "params": [
+              {
+                "name": "msg",
+                "type": "string"
+              }
+            ],
+            "result": 4
+          }
+        }
+      },
+      "package": 0
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "types",
+      "types": {
+        "error-code": 0
+      },
+      "functions": {},
+      "package": 0
+    }
+  ],
+  "types": [
+    {
+      "name": "error-code",
+      "kind": {
+        "enum": {
+          "cases": [
+            {
+              "name": "none"
+            },
+            {
+              "name": "overflow"
+            },
+            {
+              "name": "divide-by-zero"
+            }
+          ]
+        }
+      },
+      "owner": {
+        "interface": 0
+      }
+    },
+    {
+      "name": "error-code",
+      "kind": {
+        "type": 0
+      },
+      "owner": {
+        "world": 0
+      }
+    },
+    {
+      "name": null,
+      "kind": {
+        "result": {
+          "ok": "u32",
+          "err": 1
+        }
+      },
+      "owner": null
+    },
+    {
+      "name": null,
+      "kind": {
+        "result": {
+          "ok": "string",
+          "err": 1
+        }
+      },
+      "owner": null
+    },
+    {
+      "name": null,
+      "kind": {
+        "result": {
+          "ok": "u32",
+          "err": "string"
+        }
+      },
+      "owner": null
+    }
+  ],
+  "packages": [
+    {
+      "name": "vscode:test",
+      "interfaces": {
+        "types": 0
+      },
+      "worlds": {
+        "calculator": 0
+      }
+    }
+  ]
+}

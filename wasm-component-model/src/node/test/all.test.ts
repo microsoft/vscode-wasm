@@ -6,3 +6,4 @@
 import RIL from '../ril';
 RIL.install();
 require ('../../common/test/call.test');
+require('./async.test');

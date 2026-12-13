@@ -8,7 +8,7 @@ import * as path from 'node:path';
 
 import { ResolvedOptions } from './options';
 import {
-	AbstractType, BaseType, BorrowHandleType, Callable, Constructor, Document, Documentation, EnumCase, EnumType, Field, Flag,
+	AbstractType, AsyncFunc, AsyncMethod, AsyncStaticMethod, BaseType, BorrowHandleType, Callable, Constructor, Document, Documentation, EnumCase, EnumType, Field, Flag,
 	FlagsType, Func, Interface, InterfaceObjectId, ListType, Member, Method, ObjectKind, OptionType, OwnHandleType, Owner, Package, Param,
 	RecordType, ReferenceType, ResourceType, ResultType, StaticMethod, TupleType, Type, TypeKind, TypeReference, VariantCase,
 	VariantType, World, type InterfaceObject, type PackageNameParts, type TypeObject
@@ -173,12 +173,12 @@ type NameProvider = {
 	};
 
 	func: {
-		name(func: Func): string;
+		name(func: Func | AsyncFunc): string;
 	};
 
 	method: {
-		name(method: Method): string;
-		staticName(method: StaticMethod): string;
+		name(method: Method | AsyncMethod): string;
+		staticName(method: StaticMethod | AsyncStaticMethod): string;
 		constructorName(method: Constructor): string;
 	};
 
@@ -284,17 +284,17 @@ namespace _TypeScriptNameProvider {
 	}
 
 	export namespace func {
-		export function name(func: Func): string {
+		export function name(func: Func | AsyncFunc): string {
 			return _asPropertyName(func.name);
 		}
 	}
 
 	export namespace method {
-		export function name(method: Method): string {
+		export function name(method: Method | AsyncMethod): string {
 			return _asMethodName(method.name);
 		}
 
-		export function staticName(method: StaticMethod): string {
+		export function staticName(method: StaticMethod | AsyncStaticMethod): string {
 			return _asMethodName(method.name);
 		}
 
@@ -456,16 +456,16 @@ namespace _WitNameProvider {
 	}
 
 	export namespace func {
-		export function name(func: Func): string {
+		export function name(func: Func | AsyncFunc): string {
 			return toTs(func.name);
 		}
 	}
 
 	export namespace method {
-		export function name(method: Method): string {
+		export function name(method: Method | AsyncMethod): string {
 			return _asMethodName(method.name);
 		}
-		export function staticName(method: StaticMethod): string {
+		export function staticName(method: StaticMethod | AsyncStaticMethod): string {
 			return _asMethodName(method.name);
 		}
 		export function constructorName(method: Constructor): string {
@@ -628,7 +628,7 @@ class Worlds {
 class SymbolTable {
 
 	private readonly document: Document;
-	private readonly methods: Map<AbstractType, (Method | StaticMethod | Constructor)[]>;
+	private readonly methods: Map<AbstractType, (Method | StaticMethod | Constructor | AsyncMethod | AsyncStaticMethod)[]>;
 	private readonly resultErrorTypes: Set<Type | string>;
 
 	public readonly worlds: Worlds;
@@ -675,7 +675,7 @@ class SymbolTable {
 				return;
 			}
 			for (const callable of Object.values(iface.functions)) {
-				if (Callable.isMethod(callable) || Callable.isStaticMethod(callable) || Callable.isConstructor(callable)) {
+				if (Callable.isMethod(callable) || Callable.isStaticMethod(callable) || Callable.isConstructor(callable) || Callable.isAsyncMethod(callable) || Callable.isAsyncStaticMethod(callable)) {
 					const type = this.getType(Callable.containingType(callable));
 					let values = this.methods.get(type);
 					if (values === undefined) {
@@ -741,7 +741,7 @@ class SymbolTable {
 		return this.document.worlds.indexOf(world);
 	}
 
-	public getMethods(type: ResourceType): (Method | Constructor | StaticMethod)[] | undefined {
+	public getMethods(type: ResourceType): (Method | Constructor | StaticMethod | AsyncMethod | AsyncStaticMethod)[] | undefined {
 		return this.methods.get(type);
 	}
 
@@ -791,6 +791,10 @@ abstract class AbstractTypePrinter<C = undefined> {
 			return this.printBorrowHandle(type, context);
 		} else if (Type.isOwnHandleType(type)) {
 			return this.printOwnHandle(type, context);
+		}
+		const kind = (type as any).kind;
+		if (kind !== undefined && (kind.stream !== undefined || kind.future !== undefined)) {
+			throw new Error(`The type kind ${kind.stream !== undefined ? 'stream' : 'future'} is not supported by wit2ts yet. Streaming and future types require Component Model async ABI runtime support.`);
 		}
 		throw new Error(`Unknown type kind ${JSON.stringify(type)}`);
 	}
@@ -2162,7 +2166,7 @@ class WorldEmitter extends Emitter {
 	private readonly pkg: Package;
 
 	private readonly imports: {
-		funcEmitters: CallableEmitter<Func>[];
+		funcEmitters: CallableEmitter<Func | AsyncFunc>[];
 		interfaceEmitters: InterfaceEmitter[];
 		typeEmitters: TypeEmitter[];
 		locals: {
@@ -2172,7 +2176,7 @@ class WorldEmitter extends Emitter {
 		};
 	};
 	private readonly exports: {
-		funcEmitters: CallableEmitter<Func>[];
+		funcEmitters: CallableEmitter<Func | AsyncFunc>[];
 		interfaceEmitters: InterfaceEmitter[];
 		typeEmitters: TypeEmitter[];
 		locals: {
@@ -2655,7 +2659,7 @@ class InterfaceEmitter extends Emitter {
 	public readonly container: Package | World;
 	public readonly iface: Interface;
 	private typeEmitters: TypeEmitter[];
-	private functionEmitters: CallableEmitter<Func>[];
+	private functionEmitters: CallableEmitter<Func | AsyncFunc>[];
 	private resourceEmitters: ResourceEmitter[];
 
 	constructor(iface: Interface, container: Package | World, context: EmitterContext) {
@@ -2706,7 +2710,7 @@ class InterfaceEmitter extends Emitter {
 		}
 		const Emitter = CallableEmitter(FunctionEmitter);
 		for (const func of Object.values(this.iface.functions)) {
-			if (!Callable.isFunction(func)) {
+			if (!Callable.isFunction(func) && !Callable.isAsyncFunction(func)) {
 				continue;
 			}
 			this.functionEmitters.push(new Emitter(func, this.iface, this.context));
@@ -2995,7 +2999,7 @@ class MemberEmitter extends Emitter {
 		const { symbols } = this.context;
 		const member = this.member;
 		if (Callable.is(member)) {
-			if (Callable.isFunction(member)) {
+			if (Callable.isFunction(member) || Callable.isAsyncFunction(member)) {
 				return this.container;
 			} else {
 				const ref = Callable.containingType(member);
@@ -3074,10 +3078,10 @@ class MemberEmitter extends Emitter {
 
 class FunctionEmitter extends MemberEmitter {
 
-	public readonly func: Func;
-	public readonly callable: Func;
+	public readonly func: Func | AsyncFunc;
+	public readonly callable: Func | AsyncFunc;
 
-	constructor(func: Func, container: Interface | World, context: EmitterContext) {
+	constructor(func: Func | AsyncFunc, container: Interface | World, context: EmitterContext) {
 		super(container, func, context);
 		this.func = func;
 		this.callable = func;
@@ -3092,7 +3096,8 @@ class FunctionEmitter extends MemberEmitter {
 			returnType = 'void';
 		}
 		const name = this.context.nameProvider.func.name(this.func);
-		code.push(`export type ${name} = (${params.join(', ')}) => ${returnType};`);
+		const resultType = Callable.isAsyncFunction(this.func) ? `Promise<${returnType}>` : returnType;
+		code.push(`export type ${name} = (${params.join(', ')}) => ${resultType};`);
 	}
 
 	public emitTypeDeclaration(code: Code): void {
@@ -3124,7 +3129,7 @@ class FunctionEmitter extends MemberEmitter {
 
 class WorldImportFunctionEmitter extends FunctionEmitter {
 
-	constructor(func: Func, world: World, context: EmitterContext) {
+	constructor(func: Func | AsyncFunc, world: World, context: EmitterContext) {
 		super(func, world, context);
 	}
 
@@ -3137,7 +3142,7 @@ class WorldImportFunctionEmitter extends FunctionEmitter {
 
 class WorldExportFunctionEmitter extends FunctionEmitter {
 
-	constructor(func: Func, world: World, context: EmitterContext) {
+	constructor(func: Func | AsyncFunc, world: World, context: EmitterContext) {
 		super(func, world, context);
 	}
 
@@ -3602,7 +3607,7 @@ class ResourceEmitter extends InterfaceMemberEmitter {
 	private readonly statics: ResourceEmitter.StaticMethodEmitter[];
 	private readonly methods: ResourceEmitter.MethodEmitter[];
 	private readonly destructor: ResourceEmitter.DestructorEmitter;
-	private readonly emitters: CallableEmitter<Constructor | StaticMethod | Method>[];
+	private readonly emitters: CallableEmitter<Constructor | StaticMethod | Method | AsyncStaticMethod | AsyncMethod>[];
 
 	constructor(resource: ResourceType, iface: Interface, context: EmitterContext) {
 		super(iface, resource, context);
@@ -3623,11 +3628,11 @@ class ResourceEmitter extends InterfaceMemberEmitter {
 		const methods = this.context.symbols.getMethods(this.resource);
 		if (methods !== undefined && methods.length >= 0) {
 			for (const method of methods) {
-				if (Callable.isMethod(method)) {
+				if (Callable.isMethod(method) || Callable.isAsyncMethod(method)) {
 					const emitter = new ResourceEmitter.MethodEmitter(method, this.resource, this.context);
 					this.emitters.push(emitter);
 					this.methods.push(emitter as ResourceEmitter.MethodEmitter);
-				} else if (Callable.isStaticMethod(method)) {
+				} else if (Callable.isStaticMethod(method) || Callable.isAsyncStaticMethod(method)) {
 					const emitter = new ResourceEmitter.StaticMethodEmitter(method, this.resource, this.context);
 					this.emitters.push(emitter);
 					this.statics.push(emitter as ResourceEmitter.StaticMethodEmitter);
@@ -3804,9 +3809,9 @@ namespace ResourceEmitter {
 
 	export abstract class ResourceFunctionEmitter extends ResourceElementEmitter {
 
-		protected readonly method: StaticMethod | Method | Constructor;
+		protected readonly method: StaticMethod | Method | Constructor | AsyncStaticMethod | AsyncMethod;
 
-		constructor(method: StaticMethod | Method | Constructor, resource: ResourceType, context: EmitterContext) {
+		constructor(method: StaticMethod | Method | Constructor | AsyncStaticMethod | AsyncMethod, resource: ResourceType, context: EmitterContext) {
 			super(resource, context);
 			this.method = method;
 		}
@@ -3865,9 +3870,9 @@ namespace ResourceEmitter {
 
 	class _MethodEmitter extends ResourceFunctionEmitter {
 
-		public readonly callable: Method;
+		public readonly callable: Method | AsyncMethod;
 
-		constructor(method: Method, resource: ResourceType, context: EmitterContext) {
+		constructor(method: Method | AsyncMethod, resource: ResourceType, context: EmitterContext) {
 			super(method, resource, context);
 			this.callable = method;
 		}
@@ -3887,15 +3892,16 @@ namespace ResourceEmitter {
 		public emitInterfaceDeclaration(code: Code): void {
 			const [params, , returnType, exceptions] = this.getSignatureParts(1);
 			this.emitFunctionDocumentation(this.callable, code, exceptions);
-			code.push(`${this.getMethodName()}(${params.join(', ')}): ${returnType};`);
+			const resultType = Callable.isAsyncMethod(this.callable) ? `Promise<${returnType}>` : returnType;
+			code.push(`${this.getMethodName()}(${params.join(', ')}): ${resultType};`);
 		}
 	}
 
 	class _StaticMethodEmitter extends ResourceFunctionEmitter {
 
-		public readonly callable: StaticMethod;
+		public readonly callable: StaticMethod | AsyncStaticMethod;
 
-		constructor(method: StaticMethod, resource: ResourceType, context: EmitterContext) {
+		constructor(method: StaticMethod | AsyncStaticMethod, resource: ResourceType, context: EmitterContext) {
 			super(method, resource, context);
 			this.callable = method;
 		}
@@ -3915,7 +3921,8 @@ namespace ResourceEmitter {
 		public emitStaticsDeclaration(code: Code): void {
 			const [params, , returnType, exceptions] = this.getSignatureParts(0);
 			this.emitFunctionDocumentation(this.callable, code, exceptions);
-			code.push(`${this.getMethodName()}(${params.join(', ')}): ${returnType};`);
+			const resultType = Callable.isAsyncStaticMethod(this.callable) ? `Promise<${returnType}>` : returnType;
+			code.push(`${this.getMethodName()}(${params.join(', ')}): ${resultType};`);
 		}
 	}
 
@@ -4089,7 +4096,8 @@ function CallableEmitter<C extends Callable, P extends Interface | ResourceType 
 				returnType = 'void';
 			}
 			this.emitFunctionDocumentation(this.callable, code, exceptions);
-			code.push(`${this.getName()}: (${params.join(', ')}) => ${returnType};`);
+			const resultType = Callable.isAsync(this.callable) ? `Promise<${returnType}>` : returnType;
+			code.push(`${this.getName()}: (${params.join(', ')}) => ${resultType};`);
 		}
 
 		public emitWorldWasmImport(code: Code): void {

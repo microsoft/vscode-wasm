@@ -22,7 +22,8 @@
         "noUnusedParameters": true,
         "outDir": "../../lib/tools",
         "tsBuildInfoFile": "../../lib/tools/publish.tsbuildInfo",
-        "incremental": true
+        "incremental": true,
+        "composite": true
     },
     "include": [
         "."

@@ -1,0 +1,130 @@
+{
+  "worlds": [
+    {
+      "name": "calculator",
+      "imports": {
+        "interface-0": {
+          "interface": {
+            "id": 0
+          }
+        },
+        "pair": {
+          "type": 1
+        },
+        "async-log": {
+          "function": {
+            "name": "async-log",
+            "kind": "async-freestanding",
+            "params": [
+              {
+                "name": "msg",
+                "type": "string"
+              }
+            ]
+          }
+        }
+      },
+      "exports": {
+        "get": {
+          "function": {
+            "name": "get",
+            "kind": "async-freestanding",
+            "params": [],
+            "result": "string"
+          }
+        },
+        "put": {
+          "function": {
+            "name": "put",
+            "kind": "async-freestanding",
+            "params": [
+              {
+                "name": "value",
+                "type": "u32"
+              }
+            ]
+          }
+        },
+        "compute": {
+          "function": {
+            "name": "compute",
+            "kind": "async-freestanding",
+            "params": [
+              {
+                "name": "p",
+                "type": 1
+              }
+            ],
+            "result": 1
+          }
+        },
+        "sync-calc": {
+          "function": {
+            "name": "sync-calc",
+            "kind": "freestanding",
+            "params": [
+              {
+                "name": "a",
+                "type": "u32"
+              }
+            ],
+            "result": "u32"
+          }
+        }
+      },
+      "package": 0
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "types",
+      "types": {
+        "pair": 0
+      },
+      "functions": {},
+      "package": 0
+    }
+  ],
+  "types": [
+    {
+      "name": "pair",
+      "kind": {
+        "record": {
+          "fields": [
+            {
+              "name": "a",
+              "type": "u32"
+            },
+            {
+              "name": "b",
+              "type": "u32"
+            }
+          ]
+        }
+      },
+      "owner": {
+        "interface": 0
+      }
+    },
+    {
+      "name": "pair",
+      "kind": {
+        "type": 0
+      },
+      "owner": {
+        "world": 0
+      }
+    }
+  ],
+  "packages": [
+    {
+      "name": "vscode:test",
+      "interfaces": {
+        "types": 0
+      },
+      "worlds": {
+        "calculator": 0
+      }
+    }
+  ]
+}

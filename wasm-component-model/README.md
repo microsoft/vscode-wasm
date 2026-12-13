@@ -12,6 +12,12 @@ Example usages of the tool and the component model can be found here:
 
 There are also two blogs post covering VS Code's component model implementation: [Using WebAssembly for Extension Development](https://code.visualstudio.com/blogs/2024/05/08/wasm) and [Using WebAssembly for Extension Development - Part Two](https://code.visualstudio.com/blogs/2024/06/07/wasm-part2)
 
+## Async functions
+
+The `wit2ts` tool understands WIT [async functions](https://github.com/WebAssembly/component-model/blob/main/design/mvp/Explainer.md#async-functions) (freestanding, resource methods and static methods). Async functions are mapped onto TypeScript by wrapping their return type in a `Promise<T>`, so an async `func get() -> string` produces `get: () => Promise<string>` while a synchronous one stays `() => string`. The generated meta model still records the WIT level signature (the lowered, non-promise type), so the runtime binding works the same way as for synchronous functions.
+
+The `future` and `stream` types, which are only meaningful for async lift/lower, are rejected with a clear error instead of producing incorrect type mappings.
+
 ## History
 
 1.0.0 - official release
