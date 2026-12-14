@@ -10,9 +10,12 @@ import { FileDescriptors } from './fileDescriptor';
 import { WasmRootFileSystemImpl } from './fileSystem';
 import WasiKernel from './kernel';
 import { MemoryFileSystem as MemoryFileSystemImpl } from './memoryFileSystemDriver';
-import { WasiProcess as InternalWasiProcess } from './process';
-import { ReadableStream, WritableStream, WritableStreamEOT } from './streams';
-import { WasmPseudoterminalImpl } from './terminal';
+import { WasiProcess as InternalWasiProcess } from './preview1/process';
+import { ReadableStream, WritableStream, WritableStreamEOT } from './preview1/streams';
+import { WasmPseudoterminalImpl } from './preview1/terminal';
+import { createVSCodeDirectoryHandle } from './vscodeDirectoryHandle';
+
+import type { AsyncDirectoryHandle, CoreModuleLoader, OpaqueImportScope, Preview2ComponentFactory, Preview3ComponentFactory, Preview3RunOptions } from './preview3Types';
 
 export interface Environment {
 	[key: string]: string;
@@ -535,6 +538,130 @@ export interface Wasm {
 	compile(source: Uri): Promise<WebAssembly.Module>;
 }
 
+/**
+ * Preview 3 (and Preview 2 compatibility) component execution, additive to
+ * the Preview 1 `Wasm` API. Loading the bytecodealliance shims is deferred
+ * to first use via dynamic `import()`, since `./preview3` is an ES module
+ * and this file compiles to CommonJS.
+ */
+export interface Preview3Namespace {
+	createImportScope(options: unknown): Promise<OpaqueImportScope>;
+	runCommand(
+		factory: Preview3ComponentFactory<Record<string, unknown>>,
+		getCoreModule: CoreModuleLoader,
+		createImports: () => OpaqueImportScope | Promise<OpaqueImportScope>,
+		options?: Preview3RunOptions
+	): Promise<number>;
+	createPreview2ImportScope(options: unknown): Promise<OpaqueImportScope>;
+	runPreview2Component<TExports, TResult>(
+		factory: Preview2ComponentFactory<Record<string, unknown>, TExports>,
+		getCoreModule: CoreModuleLoader,
+		createImports: () => OpaqueImportScope | Promise<OpaqueImportScope>,
+		use: (exports: TExports) => TResult | Promise<TResult>
+	): Promise<TResult>;
+
+	/** An `adapter` for a Preview 2/3 import scope's `filesystem` option, backed by `AsyncDirectoryHandle` preopens. */
+	createFilesystemAdapter(): Promise<unknown>;
+	/** A `preopens` entry for a Preview 2/3 import scope's `filesystem` option. */
+	loadDirectoryCapability(handle: AsyncDirectoryHandle): Promise<unknown>;
+	/** A purely in-memory `AsyncDirectoryHandle`, for mounts that don't need to persist past one invocation. */
+	createInMemoryDirectoryHandle(): Promise<AsyncDirectoryHandle>;
+
+	/**
+	 * A `{ adapter, preopens }` pair for a Preview 2/3 import scope's
+	 * `filesystem` option, backed by the *same* `FileSystemDeviceDriver`
+	 * instance a wasip1 `createRootFileSystem`/`createProcess` mount of
+	 * `uri` would use (driver instances are cached by URI in `kernel.ts`).
+	 * Unlike `createFilesystemAdapter`/`loadDirectoryCapability`, file
+	 * content is read/written live against that shared driver rather than
+	 * mirrored into memory - directory structure is still a snapshot taken
+	 * at call time. See `preview3/deviceDriverFilesystemAdapter.ts`.
+	 */
+	createDeviceDriverFilesystemAdapter(uri: Uri): Promise<{ adapter: unknown; capability: unknown }>;
+
+	/**
+	 * A `{ adapter, capability }` pair like `createDeviceDriverFilesystemAdapter`, but backed by
+	 * the exact `FileSystemDeviceDriver` behind an already-created `RootFileSystem` (e.g. from
+	 * `createRootFileSystem`) rather than one looked up by `Uri`. Mount the result at `/` to give
+	 * a Preview 3 component the same live mounts - workspace folders, `MemoryFileSystem`
+	 * mounts, extension-contributed directories - that a wasip1 mount of `rootFileSystem`
+	 * already has.
+	 */
+	createDeviceDriverFilesystemAdapterForRootFileSystem(rootFileSystem: RootFileSystem): Promise<{ adapter: unknown; capability: unknown }>;
+}
+
+/**
+ * Extends `Wasm` with Preview 3 / Preview 2 component execution. Returned
+ * only by `APILoader.load(2)`; existing `load()` / `load(1)` callers keep
+ * getting a plain `Wasm` with unchanged behavior.
+ */
+export interface Wasm2 extends Wasm {
+	readonly preview3: Preview3Namespace;
+
+	/**
+	 * Creates an `AsyncDirectoryHandle` backed by `vscode.workspace.fs`, for
+	 * preopening a workspace folder into a Preview 2/3 component's filesystem.
+	 */
+	createVSCodeDirectoryHandle(uri: Uri): AsyncDirectoryHandle;
+}
+
+/**
+ * Loads the ES module `preview3/` on first use.
+ *
+ * The `as string` cast keeps esbuild's static import (see `previewShimBrowserDistPlugin` in
+ * `bin/esbuild.js`) and stops tsc from resolving the module under Node16 rules, where it fails.
+ */
+function loadPreview3Module(): Promise<any> {
+	return import('./preview3/index.js' as string);
+}
+
+function loadPreview2Module(): Promise<any> {
+	return import('./preview2/preview2.js' as string);
+}
+
+const preview3Namespace: Preview3Namespace = {
+	async createImportScope(options) {
+		const mod = await loadPreview3Module();
+		return mod.createWasiPreview3ImportScope(options);
+	},
+	async runCommand(factory, getCoreModule, createImports, options) {
+		const mod = await loadPreview3Module();
+		return mod.runPreview3Command(factory, getCoreModule, createImports, options);
+	},
+	async createPreview2ImportScope(options) {
+		const mod = await loadPreview2Module();
+		return mod.createWasiPreview2ImportScope(options);
+	},
+	async runPreview2Component(factory, getCoreModule, createImports, use) {
+		const mod = await loadPreview2Module();
+		return mod.runPreview2Component(factory, getCoreModule, createImports, use);
+	},
+	async createFilesystemAdapter() {
+		const mod = await loadPreview3Module();
+		return new mod.AsyncDirectoryFilesystemAdapter();
+	},
+	async loadDirectoryCapability(handle) {
+		const mod = await loadPreview3Module();
+		return mod.loadAsyncDirectoryCapability(handle);
+	},
+	async createInMemoryDirectoryHandle() {
+		const mod = await loadPreview3Module();
+		return new mod.InMemoryDirectoryHandle();
+	},
+	async createDeviceDriverFilesystemAdapter(uri: Uri) {
+		const driver = await WasiKernel.getOrCreateFileSystemByDescriptor(WasiKernel.deviceDrivers, { kind: 'vscodeFileSystem', uri, mountPoint: '/' });
+		const mod = await loadPreview3Module();
+		const capability = await mod.loadDeviceDriverCapability(driver);
+		return { adapter: new mod.DeviceDriverFilesystemAdapter(), capability };
+	},
+	async createDeviceDriverFilesystemAdapterForRootFileSystem(rootFileSystem: RootFileSystem) {
+		const driver = (rootFileSystem as WasmRootFileSystemImpl).getDeviceDriverFacade();
+		const mod = await loadPreview3Module();
+		const capability = await mod.loadDeviceDriverCapability(driver);
+		return { adapter: new mod.DeviceDriverFilesystemAdapter(), capability };
+	}
+};
+
 namespace MemoryDescriptor {
 	export function is(value: any): value is WebAssembly.MemoryDescriptor {
 		const candidate = value as WebAssembly.MemoryDescriptor;
@@ -636,7 +763,20 @@ export class APILoader {
 
 	load(): Wasm;
 	load(apiVersion: 1): Wasm;
-	load(_apiVersion?: number): Wasm {
-		return WasiCoreImpl.create(this.context, this.processConstructor, this.compile);
+	load(apiVersion: 2): Wasm2;
+	load(apiVersion?: number): Wasm | Wasm2 {
+		const wasm = WasiCoreImpl.create(this.context, this.processConstructor, this.compile);
+		if (apiVersion === 2) {
+			const wasm2: Wasm2 = {
+				...wasm,
+				versions: { api: 2, extension: wasm.versions.extension },
+				preview3: preview3Namespace,
+				createVSCodeDirectoryHandle(uri: Uri): AsyncDirectoryHandle {
+					return createVSCodeDirectoryHandle(uri);
+				}
+			};
+			return wasm2;
+		}
+		return wasm;
 	}
 }

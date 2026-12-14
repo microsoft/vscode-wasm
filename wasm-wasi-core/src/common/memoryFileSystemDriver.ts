@@ -8,11 +8,11 @@ import RAL from './ral';
 import { MemoryFileSystem as ApiMemoryFileSystem, Readable, Writable } from './api';
 import { DeviceDriverKind, DeviceId, FileSystemDeviceDriver, NoSysDeviceDriver, ReaddirEntry, ReadonlyFileSystemDeviceDriver, WritePermDeniedDeviceDriver } from './deviceDriver';
 import { FdProvider, FileDescriptor } from './fileDescriptor';
-import { Errno, Fdflags, Filetype, Lookupflags, Oflags, Rights, WasiError, Whence, fd, fdflags, fdstat, filesize, filestat, inode, lookupflags, oflags, rights } from './wasi';
+import { Errno, Fdflags, Filetype, Lookupflags, Oflags, Rights, WasiError, Whence, fd, fdflags, fdstat, filesize, filestat, inode, lookupflags, oflags, rights } from './preview1/wasi';
 import { size, u64 } from './baseTypes';
 import { BigInts } from './converter';
 import * as fs from './fileSystem';
-import { ReadableStream, WritableStream } from './streams';
+import { ReadableStream, WritableStream } from './preview1/streams';
 
 const paths = RAL().path;
 

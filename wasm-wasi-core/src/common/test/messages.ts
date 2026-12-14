@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { ServiceMessage, WorkerMessage } from '../../common/connection';
+import { ServiceMessage, WorkerMessage } from '../../common/preview1/connection';
 
 export interface TestsDoneMessage {
 	method: 'testsDone';

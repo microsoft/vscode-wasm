@@ -9,6 +9,10 @@ export default tsConfig({
 	project: [
 		'src/common/tsconfig.json',
 		'src/common/test/tsconfig.json',
+		'src/common/preview2/tsconfig.json',
+		'src/common/preview2/test/tsconfig.json',
+		'src/common/preview3/tsconfig.json',
+		'src/common/preview3/test/tsconfig.json',
 		'src/web/tsconfig.json',
 		'src/web/test/tsconfig.json',
 		'src/desktop/tsconfig.json',

@@ -3,10 +3,11 @@
         "types": [
             "vscode"
         ],
-        "module": "Node16",
-        "moduleResolution": "Node16",
+        "module": "Preserve",
+        "moduleResolution": "bundler",
         "target": "es2024",
         "lib": [
+            "webworker",
             "es2024"
         ],
         "rootDir": ".",
@@ -23,7 +24,10 @@
         "outDir": "../../lib/common",
         "tsBuildInfoFile": "../../lib/common/publish.tsbuildInfo",
         "incremental": true,
-        "composite": true
+        "composite": true,
+        "customConditions": [
+            "browser"
+        ]
     },
     "include": [
         "."

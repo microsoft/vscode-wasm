@@ -12,6 +12,18 @@
             "path": "./src/common/test/tsconfig.json"
         },
         {
+            "path": "./src/common/preview2/tsconfig.json"
+        },
+        {
+            "path": "./src/common/preview2/test/tsconfig.json"
+        },
+        {
+            "path": "./src/common/preview3/tsconfig.json"
+        },
+        {
+            "path": "./src/common/preview3/test/tsconfig.json"
+        },
+        {
             "path": "./src/web/tsconfig.json"
         },
         {

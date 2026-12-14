@@ -117,6 +117,7 @@ wasm-wasi-core/.vscode-test-workspace/**/*
 tmp/
 *.vsix
 testbeds/python/wasm/**
+webshell/wasm/**/*
 !webshell/wasm/coreutils.wasm
 !wasm-wasi/example/hello.wasm
 !testbeds/cpp/out/hello.wasm

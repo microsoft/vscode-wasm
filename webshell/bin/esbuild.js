@@ -43,10 +43,43 @@ const desktopOptions = {
 	...sharedDesktopOptions,
 };
 
+/**
+ * Bundled for other extensions to import as `webshell/client` (the `./client` export in
+ * package.json). It only uses `vscode` APIs, so one neutral bundle covers desktop and web hosts.
+ */
+/** @type BuildOptions */
+const clientOptions = {
+	entryPoints: ['src/common/client.ts'],
+	outfile: 'dist/client.js',
+	format: 'cjs',
+	bundle: true,
+	external: ['vscode'],
+	target: 'es2020',
+	platform: 'neutral',
+	sourcemap: true,
+};
+
+/**
+ * Bundled for other extensions to import as `webshell/stdio` (the `./stdio` export in
+ * package.json). No `vscode` API usage at all, so this one bundle covers desktop and web hosts.
+ */
+/** @type BuildOptions */
+const stdioOptions = {
+	entryPoints: ['src/common/stdio.ts'],
+	outfile: 'dist/stdio.js',
+	format: 'cjs',
+	bundle: true,
+	target: 'es2020',
+	platform: 'neutral',
+	sourcemap: true,
+};
+
 function createContexts() {
 	return Promise.all([
 		esbuild.context(webOptions),
 		esbuild.context(desktopOptions),
+		esbuild.context(clientOptions),
+		esbuild.context(stdioOptions),
 	]);
 }
 

@@ -5,12 +5,12 @@
 import RIL from '../ril';
 RIL.install();
 
-import { HostConnection } from '../../common/host';
+import { HostConnection } from '../../common/preview1/host';
 import { ConsoleMessage, TestSetup, TestSetupMessage, TestsDoneMessage } from '../../common/test/messages';
 import { BrowserHostConnection } from '../connection';
 import TestEnvironment from '../../common/test/testEnvironment';
-import { ServiceMessage } from '../../common/connection';
-import { CapturedPromise } from '../../common/promises';
+import { ServiceMessage } from '../../common/preview1/connection';
+import { CapturedPromise } from '../../common/preview1/promises';
 
 
 function warpConsoleMethod(hostConnection: HostConnection, severity: 'log' | 'info' | 'warn' | 'error'): void {

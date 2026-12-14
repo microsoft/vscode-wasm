@@ -10,7 +10,7 @@ import { u64, size } from './baseTypes';
 import {
 	fdstat, filestat, Rights, fd, rights, fdflags, Filetype, WasiError, Errno, filetype, Whence,
 	lookupflags, timestamp, fstflags, oflags, Oflags, filesize, Fdflags, inode, Lookupflags
-} from './wasi';
+} from './preview1/wasi';
 import { BigInts, code2Wasi } from './converter';
 import { BaseFileDescriptor, FdProvider, FileDescriptor } from './fileDescriptor';
 import { NoSysDeviceDriver, ReaddirEntry, FileSystemDeviceDriver, DeviceId, WritePermDeniedDeviceDriver, DeviceDriverKind } from './deviceDriver';
@@ -873,11 +873,35 @@ export function create(deviceId: DeviceId, baseUri: Uri, readOnly: boolean = fal
 			assertDirectoryDescriptor(newFileDescriptor);
 
 			const newParentNode = fs.getNode(newFileDescriptor.inode, NodeKind.Directory);
-			if (fs.existsNode(newParentNode, newPath)) {
-				throw new WasiError(Errno.exist);
-			}
 			const oldParentNode = fs.getNode(oldFileDescriptor.inode, NodeKind.Directory);
 			const oldNode = fs.getNodeByPath(oldParentNode, oldPath);
+			const newNode = fs.getNodeByPath(newParentNode, newPath);
+
+			const oldUri = fs.getUri(oldParentNode, oldPath);
+			const newUri = fs.getUri(newParentNode, newPath);
+
+			// `vscode_fs.stat`, not the cached node, decides whether a target exists: a target
+			// created outside this driver (or not yet walked into the cache) must still be seen.
+			let targetStat: FileStat | undefined;
+			try {
+				targetStat = await vscode_fs.stat(newUri);
+			} catch {
+				targetStat = undefined;
+			}
+			if (targetStat !== undefined) {
+				// A real rename(2) replaces a *compatible* existing target instead of always
+				// failing: a directory can only replace another empty directory, a file can
+				// only replace another file.
+				const sourceIsDirectory = oldNode !== undefined ? oldNode.kind === NodeKind.Directory : (await vscode_fs.stat(oldUri)).type === FileType.Directory;
+				const targetIsDirectory = (targetStat.type & FileType.Directory) !== 0;
+				if (sourceIsDirectory !== targetIsDirectory) {
+					throw new WasiError(sourceIsDirectory ? Errno.notdir : Errno.isdir);
+				}
+				if (targetIsDirectory && (await vscode_fs.readDirectory(newUri)).length > 0) {
+					throw new WasiError(Errno.notempty);
+				}
+			}
+
 			let filestat: FileStat | undefined;
 			let content: Uint8Array | undefined;
 			if (oldNode !== undefined && oldNode.refs > 0) {
@@ -892,12 +916,33 @@ export function create(deviceId: DeviceId, baseUri: Uri, readOnly: boolean = fal
 					content = new Uint8Array(0);
 				}
 			}
+			// The replaced target's own content/stat, read before the rename below replaces it on
+			// the host - a descriptor already open against it keeps reading this snapshot.
+			let replacedTargetStat: FileStat | undefined;
+			let replacedTargetContent: Uint8Array | undefined;
+			if (newNode !== undefined && newNode.refs > 0) {
+				try {
+					replacedTargetStat = targetStat;
+					if (newNode.kind === NodeKind.File) {
+						replacedTargetContent = await vscode_fs.readFile(newUri);
+					}
+				} catch {
+					replacedTargetStat = { type: FileType.File, ctime: Date.now(), mtime: Date.now(), size: 0 };
+					replacedTargetContent = new Uint8Array(0);
+				}
+			}
 
-			const oldUri = fs.getUri(oldParentNode, oldPath);
-			const newUri = fs.getUri(newParentNode, newPath);
+			await vscode_fs.rename(oldUri, newUri, { overwrite: targetStat !== undefined });
 
-			await vscode_fs.rename(oldUri, newUri, { overwrite: false });
-
+			if (newNode !== undefined) {
+				// The replaced target's cached node is now gone from the host; drop it from
+				// the cache too, instead of leaving it behind under its old inode.
+				if (replacedTargetStat !== undefined) {
+					fs.deleteNode(newNode, replacedTargetStat, replacedTargetContent);
+				} else {
+					fs.deleteNode(newNode);
+				}
+			}
 			if (oldNode !== undefined) {
 				fs.renameNode(oldNode, filestat, content, newParentNode, newPath);
 			}

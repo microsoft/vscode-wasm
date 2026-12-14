@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import assert from 'assert';
 import RAL from '../ral';
-import { ReadableStream, WritableStream, WritableStreamEOT } from '../streams';
+import { ReadableStream, WritableStream, WritableStreamEOT } from '../preview1/streams';
 
 suite('Stream Tests', () => {
 	test('Stream write 16k', async () => {

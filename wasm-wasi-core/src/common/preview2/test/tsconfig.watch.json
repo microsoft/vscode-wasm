@@ -1,0 +1,38 @@
+{
+    "compilerOptions": {
+        "types": [
+            "mocha",
+            "node"
+        ],
+        "module": "ESNext",
+        "moduleResolution": "Bundler",
+        "target": "es2024",
+        "lib": [
+            "webworker",
+            "es2024"
+        ],
+        "rootDir": ".",
+        "strict": true,
+        "noImplicitAny": true,
+        "noImplicitReturns": true,
+        "noImplicitThis": true,
+        "declaration": true,
+        "stripInternal": true,
+        "sourceMap": true,
+        "declarationMap": true,
+        "noUnusedLocals": false,
+        "noUnusedParameters": false,
+        "assumeChangesOnlyAffectDirectDependencies": true,
+        "outDir": "../../../../lib/common/preview2/test",
+        "tsBuildInfoFile": "../../../../lib/common/preview2/test/watch.tsbuildInfo",
+        "incremental": true
+    },
+    "include": [
+        "."
+    ],
+    "references": [
+        {
+            "path": "../tsconfig.watch.json"
+        }
+    ]
+}

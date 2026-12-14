@@ -19,7 +19,7 @@ required to debug changes to any libraries licensed under the GNU Lesser General
 
 ---------------------------------------------------------
 
-coreutils 0.0.18 - MIT
+coreutils 0.13.0 - MIT
 https://github.com/uutils/coreutils
 
 The MIT License (MIT)

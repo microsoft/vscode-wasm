@@ -10,10 +10,10 @@ import { LogOutputChannel, Uri } from 'vscode';
 
 import { ProcessOptions } from '../common/api';
 import { ptr, u32 } from '../common/baseTypes';
-import type { ServiceMessage, StartMainMessage, StartThreadMessage, WorkerMessage } from '../common/connection';
-import { WasiProcess } from '../common/process';
+import type { ServiceMessage, StartMainMessage, StartThreadMessage, WorkerMessage } from '../common/preview1/connection';
+import { WasiProcess } from '../common/preview1/process';
 import RAL from '../common/ral';
-import { ServiceConnection, WasiService } from '../common/service';
+import { ServiceConnection, WasiService } from '../common/preview1/service';
 
 export class NodeServiceConnection extends ServiceConnection {
 

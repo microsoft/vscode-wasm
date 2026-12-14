@@ -10,8 +10,8 @@ import type { ExtensionLocationDescriptor, MemoryFileSystemDescriptor, VSCodeFil
 import type { DeviceDriver, DeviceId, FileSystemDeviceDriver } from './deviceDriver';
 import type { FileDescriptors } from './fileDescriptor';
 
-import { Errno, WasiError } from './wasi';
-import * as ConsoleDriver from './consoleDriver';
+import { Errno, WasiError } from './preview1/wasi';
+import * as ConsoleDriver from './preview1/consoleDriver';
 import * as vscfs from './vscodeFileSystemDriver';
 import * as extlocfs from './extLocFileSystemDriver';
 import * as memfs from './memoryFileSystemDriver';
