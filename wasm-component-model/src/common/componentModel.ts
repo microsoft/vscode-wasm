@@ -3338,6 +3338,15 @@ export interface MainConnection {
 	listen(): void;
 }
 
+/**
+ * Error thrown when an asynchronous WIT import is used with the synchronous binding.
+ * The synchronous canonical ABI cannot await a host implementation that returns a
+ * `Promise`, so such imports must use the asynchronous (worker) binding.
+ */
+function asyncImportSyncBindingError(witName: string): Error {
+	return new Error(`Asynchronous import '${witName}' cannot be bound synchronously. Use the asynchronous binding (e.g. $main.bind with a worker/connection port).`);
+}
+
 class Callable {
 
 	private static readonly EMPTY_JTYPE: ReadonlyArray<JType> = Object.freeze([]);
@@ -3349,6 +3358,18 @@ class Callable {
 	public readonly witName: string;
 	public readonly params: CallableParameter[];
 	public readonly returnType: AnyComponentModelType | undefined;
+
+	/**
+	 * Whether this callable was declared as an asynchronous WIT function.
+	 *
+	 * The runtime only implements the synchronous canonical ABI. Asynchronous
+	 * functions are therefore bound like synchronous ones at the core wasm level
+	 * (this is what e.g. `wit-bindgen`'s default name mangling produces) and the
+	 * returned value is wrapped into a `Promise` on the host side. The flag lets
+	 * the binding validate the mode it is used with: asynchronous imports must be
+	 * bound through the asynchronous (worker) binding.
+	 */
+	public readonly isAsync: boolean = false;
 
 	public readonly paramType: AnyComponentModelType | undefined;
 	protected readonly isSingleParam: boolean;
@@ -3508,8 +3529,24 @@ class Callable {
 
 	/**
 	 * Calls a function inside a wasm module.
+	 *
+	 * For asynchronous callables the value produced by the synchronous canonical ABI
+	 * is wrapped into a `Promise` so that the host side observes the `Promise<T>`
+	 * shape recorded in the generated TypeScript types. Failures are reported by
+	 * rejecting the promise instead of throwing synchronously.
 	 */
-	public callWasm(params: JType[], wasmFunction: WasmFunction, context: WasmContext): JType {
+	public callWasm(params: JType[], wasmFunction: WasmFunction, context: WasmContext): JType | Promise<JType> {
+		if (this.isAsync) {
+			try {
+				return Promise.resolve(this.callWasmSync(params, wasmFunction, context));
+			} catch (error) {
+				return Promise.reject(error);
+			}
+		}
+		return this.callWasmSync(params, wasmFunction, context);
+	}
+
+	private callWasmSync(params: JType[], wasmFunction: WasmFunction, context: WasmContext): JType {
 		const memory = context.getMemory();
 		const wasmValues = this.lowerParamValues(params, memory, context);
 		const result: WasmType | void = wasmFunction(...wasmValues);
@@ -3518,8 +3555,21 @@ class Callable {
 
 	/**
 	 * Calls a resource method inside a wasm module.
+	 *
+	 * Asynchronous methods are wrapped into a `Promise` like {@link callWasm}.
 	 */
-	public callWasmMethod(obj: Resource & { $rep(): ResourceRepresentation}, params: JType[], wasmFunction: WasmFunction, context: WasmContext): JType {
+	public callWasmMethod(obj: Resource & { $rep(): ResourceRepresentation}, params: JType[], wasmFunction: WasmFunction, context: WasmContext): JType | Promise<JType> {
+		if (this.isAsync) {
+			try {
+				return Promise.resolve(this.callWasmMethodSync(obj, params, wasmFunction, context));
+			} catch (error) {
+				return Promise.reject(error);
+			}
+		}
+		return this.callWasmMethodSync(obj, params, wasmFunction, context);
+	}
+
+	private callWasmMethodSync(obj: Resource & { $rep(): ResourceRepresentation}, params: JType[], wasmFunction: WasmFunction, context: WasmContext): JType {
 		const memory = context.getMemory();
 		const handle = obj.$rep();
 		const wasmValues = this.lowerParamValues(params, memory, context);
@@ -3669,6 +3719,25 @@ export class FunctionType<_T extends Function = Function> extends Callable  {
 	}
 }
 
+export class AsyncFunctionType<_T extends Function = Function> extends FunctionType<_T> {
+
+	constructor(witName: string, params: CallableParameter[], returnType?: AnyComponentModelType) {
+		super(witName, params, returnType);
+	}
+
+	public override readonly isAsync: boolean = true;
+
+	/**
+	 * An asynchronous import cannot be served by a synchronous binding: the caller
+	 * inside the wasm module has already returned while the host implementation is
+	 * still pending. Such imports must be bound through the asynchronous (worker)
+	 * binding which awaits the host function.
+	 */
+	public override callService(_func: JFunction, _params: WasmType[], _context: WasmContext): WasmType | void {
+		throw asyncImportSyncBindingError(this.witName);
+	}
+}
+
 export class ConstructorType<_T extends Function = Function> extends Callable {
 
 	constructor(witName: string, params: CallableParameter[], returnType: AnyComponentModelType) {
@@ -3772,6 +3841,19 @@ export class StaticMethodType<_T extends Function = Function> extends Callable {
 	}
 }
 
+export class AsyncStaticMethodType<_T extends Function = Function> extends StaticMethodType<_T> {
+
+	constructor(witName: string, params: CallableParameter[], returnType?: AnyComponentModelType) {
+		super(witName, params, returnType);
+	}
+
+	public override readonly isAsync: boolean = true;
+
+	public override callService(_func: JFunction, _params: WasmType[], _context: WasmContext): WasmType | void {
+		throw asyncImportSyncBindingError(this.witName);
+	}
+}
+
 export class MethodType<_T extends Function = Function> extends Callable {
 
 	constructor(witName: string, params: CallableParameter[], returnType?: AnyComponentModelType) {
@@ -3815,6 +3897,19 @@ export class MethodType<_T extends Function = Function> extends Callable {
 		} catch (error) {
 			return this.handleError(error, memory, context, out);
 		}
+	}
+}
+
+export class AsyncMethodType<_T extends Function = Function> extends MethodType<_T> {
+
+	constructor(witName: string, params: CallableParameter[], returnType?: AnyComponentModelType) {
+		super(witName, params, returnType);
+	}
+
+	public override readonly isAsync: boolean = true;
+
+	public override callService(_methodName: string, _params: WasmType[], _resourceManager: ResourceManager, _context: WasmContext): WasmType | void {
+		throw asyncImportSyncBindingError(this.witName);
 	}
 }
 
@@ -4024,8 +4119,8 @@ export type WasmModuleImports = Record<string, WasmFunction>;
 export type WasmImports = Record<string, WasmModuleImports>;
 export type WasmExports = Record<string, Function>;
 
-export type ServiceInterface = Record<string, JFunction | JClass>;
-export type WorldServiceInterface = Record<string, JFunction | ServiceInterface>;
+export type ServiceInterface = Record<string, JFunction | JFunctionAsync | JClass>;
+export type WorldServiceInterface = Record<string, JFunction | JFunctionAsync | ServiceInterface>;
 export type ServiceInterfaceAsync = Record<string, JFunctionAsync | JClassAsync>;
 export type WorldServiceInterfaceAsync = Record<string, JFunction | ServiceInterfaceAsync>;
 
@@ -4048,8 +4143,7 @@ export type WorldType = {
 		readonly interfaces?: Map<string, InterfaceType>;
 		bind?(service: any, context: WasmContext): any;
 	};
-	bind?(service: any, code: Code, context?: ComponentModelContext): Promise<any>;
-	bind?(service: any, code: Code, port: RAL.ConnectionPort, context?: ComponentModelContext): Promise<any>;
+	bind?(service: any, code: Code, portOrContext?: ComponentModelContext | RAL.ConnectionPort, context?: ComponentModelContext): Promise<any>;
 };
 
 export type PackageType = {
@@ -4125,7 +4219,7 @@ export namespace $imports {
 		[K in keyof T]: T[K] extends (...args: infer A) => infer R
 			? K extends '$handle'
 				? T[K]
-				: (...args: A) => Promise<R> | R
+				: (...args: A) => Promise<Awaited<R>> | R
 			: T[K] extends object
 				? _Distribute<T[K]>
 				: T[K];
@@ -4230,6 +4324,11 @@ export namespace $imports {
 		const result: WasmModuleImports  = Object.create(null);
 		if (functions !== undefined) {
 			for (const [funcName, func] of functions) {
+				// Fail while binding instead of when the wasm module first calls the
+				// import. A synchronous binding cannot serve an asynchronous import.
+				if (func.isAsync) {
+					throw asyncImportSyncBindingError(func.witName);
+				}
 				result[func.witName] = createFunction(func, service[funcName] as JFunction, context);
 			}
 		}
@@ -4238,6 +4337,9 @@ export namespace $imports {
 				const clazz = service[resourceName] as JClass;
 				const resourceManager: ResourceManager = getResourceManager(resource, clazz, context);
 				for (const [callableName, callable] of resource.callables) {
+					if (callable.isAsync) {
+						throw asyncImportSyncBindingError(callable.witName);
+					}
 					if (callable instanceof ConstructorType) {
 						result[callable.witName] = createConstructorFunction(callable, clazz, context);
 					} else if (callable instanceof StaticMethodType) {
@@ -4357,7 +4459,9 @@ export namespace $exports {
 		[K in keyof T]: T[K] extends (...args: infer A) => infer R
 			? K extends '$new'
 				? (...arg: A) => Promise<_Promisify<R>>
-				: (...args: A) => Promise<R>
+				: K extends '$handle'
+					? T[K]
+					: (...args: A) => Promise<Awaited<R>>
 			: T[K] extends object
 				? _Distribute<T[K]>
 				: T[K];
@@ -4417,8 +4521,8 @@ export namespace $exports {
 		return result;
 	}
 
-	function createFunction(func: FunctionType<JFunction>, wasmFunction: WasmFunction, context: WasmContext): JFunction {
-		return (...params: JType[]): JType => {
+	function createFunction(func: FunctionType<JFunction>, wasmFunction: WasmFunction, context: WasmContext): JFunctionAsync {
+		return (...params: JType[]): JType | Promise<JType> => {
 			return func.callWasm(params, wasmFunction, context);
 		};
 	}
@@ -4499,15 +4603,15 @@ namespace clazz {
 		};
 		for (const [name, callable] of resource.callables) {
 			if (callable instanceof MethodType) {
-				(clazz.prototype as any)[name] = function (...params: JType[]): JType {
+				(clazz.prototype as any)[name] = function (...params: JType[]): JType | Promise<JType> {
 					return callable.callWasmMethod(this, params, wasm[callable.witName] as WasmFunction, context);
 				};
 			} else if (callable instanceof DestructorType) {
-				(clazz.prototype as any)[name] = function (...params: JType[]): JType {
+				(clazz.prototype as any)[name] = function (...params: JType[]): JType | Promise<JType> {
 					return callable.callWasmMethod(this, params, wasm[callable.witName] as WasmFunction, context);
 				};
 			} else if (callable instanceof StaticMethodType) {
-				(clazz as any)[name] = (...params: JType[]): JType => {
+				(clazz as any)[name] = (...params: JType[]): JType | Promise<JType> => {
 					return callable.callWasm(params,  wasm[callable.witName] as WasmFunction, context);
 				};
 			}

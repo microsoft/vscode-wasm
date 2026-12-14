@@ -1,0 +1,291 @@
+{
+  "worlds": [
+    {
+      "name": "calculator",
+      "imports": {
+        "interface-0": {
+          "interface": {
+            "id": 0
+          }
+        },
+        "point": {
+          "type": 3
+        },
+        "log": {
+          "function": {
+            "name": "log",
+            "kind": "freestanding",
+            "params": [
+              {
+                "name": "msg",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "async-log": {
+          "function": {
+            "name": "async-log",
+            "kind": "async-freestanding",
+            "params": [
+              {
+                "name": "msg",
+                "type": "string"
+              }
+            ]
+          }
+        }
+      },
+      "exports": {
+        "calc": {
+          "function": {
+            "name": "calc",
+            "kind": "freestanding",
+            "params": [
+              {
+                "name": "o",
+                "type": 3
+              }
+            ],
+            "result": 4
+          }
+        },
+        "get": {
+          "function": {
+            "name": "get",
+            "kind": "async-freestanding",
+            "params": [],
+            "result": "string"
+          }
+        },
+        "put": {
+          "function": {
+            "name": "put",
+            "kind": "freestanding",
+            "params": [
+              {
+                "name": "value",
+                "type": "u32"
+              }
+            ]
+          }
+        },
+        "compute": {
+          "function": {
+            "name": "compute",
+            "kind": "async-freestanding",
+            "params": [
+              {
+                "name": "p",
+                "type": 3
+              }
+            ],
+            "result": 3
+          }
+        }
+      },
+      "package": 0
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "types",
+      "types": {
+        "point": 0,
+        "engine": 1
+      },
+      "functions": {
+        "[constructor]engine": {
+          "name": "[constructor]engine",
+          "kind": {
+            "constructor": 1
+          },
+          "params": [
+            {
+              "name": "level",
+              "type": "u32"
+            }
+          ],
+          "result": 5
+        },
+        "[method]engine.send": {
+          "name": "[method]engine.send",
+          "kind": {
+            "method": 1
+          },
+          "params": [
+            {
+              "name": "self",
+              "type": 2
+            },
+            {
+              "name": "msg",
+              "type": "string"
+            }
+          ]
+        },
+        "[method]engine.fetch": {
+          "name": "[method]engine.fetch",
+          "kind": {
+            "async-method": 1
+          },
+          "params": [
+            {
+              "name": "self",
+              "type": 2
+            }
+          ],
+          "result": "u32"
+        },
+        "[method]engine.notify": {
+          "name": "[method]engine.notify",
+          "kind": {
+            "async-method": 1
+          },
+          "params": [
+            {
+              "name": "self",
+              "type": 2
+            },
+            {
+              "name": "msg",
+              "type": "string"
+            }
+          ]
+        },
+        "[static]engine.create": {
+          "name": "[static]engine.create",
+          "kind": {
+            "static": 1
+          },
+          "params": [],
+          "result": 5
+        },
+        "[static]engine.spawn": {
+          "name": "[static]engine.spawn",
+          "kind": {
+            "async-static": 1
+          },
+          "params": [
+            {
+              "name": "level",
+              "type": "u32"
+            }
+          ],
+          "result": 5
+        },
+        "load": {
+          "name": "load",
+          "kind": "freestanding",
+          "params": [
+            {
+              "name": "name",
+              "type": "string"
+            }
+          ],
+          "result": 0
+        },
+        "sync-load": {
+          "name": "sync-load",
+          "kind": "freestanding",
+          "params": [
+            {
+              "name": "name",
+              "type": "string"
+            }
+          ],
+          "result": 0
+        },
+        "async-load": {
+          "name": "async-load",
+          "kind": "async-freestanding",
+          "params": [
+            {
+              "name": "name",
+              "type": "string"
+            }
+          ],
+          "result": 0
+        }
+      },
+      "package": 0
+    }
+  ],
+  "types": [
+    {
+      "name": "point",
+      "kind": {
+        "record": {
+          "fields": [
+            {
+              "name": "x",
+              "type": "u32"
+            },
+            {
+              "name": "y",
+              "type": "u32"
+            }
+          ]
+        }
+      },
+      "owner": {
+        "interface": 0
+      }
+    },
+    {
+      "name": "engine",
+      "kind": "resource",
+      "owner": {
+        "interface": 0
+      }
+    },
+    {
+      "name": null,
+      "kind": {
+        "handle": {
+          "borrow": 1
+        }
+      },
+      "owner": null
+    },
+    {
+      "name": "point",
+      "kind": {
+        "type": 0
+      },
+      "owner": {
+        "world": 0
+      }
+    },
+    {
+      "name": null,
+      "kind": {
+        "result": {
+          "ok": "u32",
+          "err": "string"
+        }
+      },
+      "owner": null
+    },
+    {
+      "name": null,
+      "kind": {
+        "handle": {
+          "own": 1
+        }
+      },
+      "owner": null
+    }
+  ],
+  "packages": [
+    {
+      "name": "vscode:test",
+      "interfaces": {
+        "types": 0
+      },
+      "worlds": {
+        "calculator": 0
+      }
+    }
+  ]
+}

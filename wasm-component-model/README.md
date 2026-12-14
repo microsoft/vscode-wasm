@@ -14,7 +14,12 @@ There are also two blogs post covering VS Code's component model implementation:
 
 ## Async functions
 
-The `wit2ts` tool understands WIT [async functions](https://github.com/WebAssembly/component-model/blob/main/design/mvp/Explainer.md#async-functions) (freestanding, resource methods and static methods). Async functions are mapped onto TypeScript by wrapping their return type in a `Promise<T>`, so an async `func get() -> string` produces `get: () => Promise<string>` while a synchronous one stays `() => string`. The generated meta model still records the WIT level signature (the lowered, non-promise type), so the runtime binding works the same way as for synchronous functions.
+The `wit2ts` tool understands WIT [async functions](https://github.com/WebAssembly/component-model/blob/main/design/mvp/Explainer.md#async-functions) (freestanding, resource methods and static methods). Async functions are mapped onto TypeScript by wrapping their return type in a `Promise<T>`, so an async `func get() -> string` produces `get: () => Promise<string>` while a synchronous one stays `() => string`.
+
+The runtime implements the synchronous canonical ABI. Async functions are therefore bound like synchronous ones at the core wasm level (which is what e.g. `wit-bindgen`'s default name mangling produces) and the returned value is wrapped into a `Promise` on the host side. This means:
+
+- Async **exports** invoked through the synchronous binding return a `Promise`.
+- Async **imports** cannot be served by the synchronous binding: such imports are bound through the asynchronous (worker) binding, which awaits the host function. A synchronous bind of a world that declares async imports is rejected, and `wit2ts` only generates the asynchronous `bind` overload for such worlds so that TypeScript rejects the combination at compile time.
 
 The `future` and `stream` types, which are only meaningful for async lift/lower, are rejected with a clear error instead of producing incorrect type mappings.
 

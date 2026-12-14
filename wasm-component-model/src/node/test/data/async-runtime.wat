@@ -1,0 +1,13 @@
+(module
+  (memory (export "memory") 1)
+  (global $next (mut i32) (i32.const 8))
+  (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+    (local $ret i32)
+    (local.set $ret (global.get $next))
+    (global.set $next (i32.add (global.get $next) (local.get 3)))
+    (local.get $ret))
+  (func (export "get") (result i32) i32.const 42)
+  (func (export "compute") (param i32) (result i32) (i32.mul (local.get 0) (i32.const 2)))
+  (func (export "put") (param i32))
+  (func (export "[method]engine.fetch") (param i32) (result i32) i32.const 7)
+)

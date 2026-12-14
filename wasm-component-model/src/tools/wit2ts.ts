@@ -22,6 +22,17 @@ export function processDocument(document: Document, options: ResolvedOptions): v
 	documentEmitter.emit();
 }
 
+/**
+ * Creates the error thrown for type kinds that cannot be represented with the
+ * synchronous canonical ABI implemented by this runtime. `future` and
+ * `stream` are only meaningful with the Component Model async ABI (WASI 0.3).
+ */
+function unsupportedTypeKindError(kind: 'future' | 'stream', type?: Type): Error {
+	const name = type !== undefined && Type.hasName(type) ? ` '${type.name}'` : '';
+	const description = kind === 'future' ? 'Future' : 'Stream';
+	return new Error(`The type kind '${kind}'${name} is not supported by wit2ts. ${description} types are only meaningful with the Component Model async ABI (WASI 0.3), which this runtime does not implement.`);
+}
+
 interface Printers {
 	typeScript: TypeScript.TypePrinter;
 	metaModel: MetaModel.TypePrinter;
@@ -791,10 +802,10 @@ abstract class AbstractTypePrinter<C = undefined> {
 			return this.printBorrowHandle(type, context);
 		} else if (Type.isOwnHandleType(type)) {
 			return this.printOwnHandle(type, context);
-		}
-		const kind = (type as any).kind;
-		if (kind !== undefined && (kind.stream !== undefined || kind.future !== undefined)) {
-			throw new Error(`The type kind ${kind.stream !== undefined ? 'stream' : 'future'} is not supported by wit2ts yet. Streaming and future types require Component Model async ABI runtime support.`);
+		} else if (Type.isFutureType(type)) {
+			throw unsupportedTypeKindError('future', type);
+		} else if (Type.isStreamType(type)) {
+			throw unsupportedTypeKindError('stream', type);
 		}
 		throw new Error(`Unknown type kind ${JSON.stringify(type)}`);
 	}
@@ -1888,6 +1899,16 @@ class DocumentEmitter {
 	}
 
 	public build(): void {
+		// Reject type kinds that cannot be mapped onto the synchronous canonical ABI
+		// before any code is generated. This guarantees that a failed generation never
+		// leaves partially written files behind (the emitters write in `emit`).
+		for (const type of this.document.types) {
+			if (Type.isFutureType(type)) {
+				throw unsupportedTypeKindError('future', type);
+			} else if (Type.isStreamType(type)) {
+				throw unsupportedTypeKindError('stream', type);
+			}
+		}
 		const regExp = this.options.filter !== undefined ? new RegExp(`${this.options.filter}:`) : undefined;
 		const package2Worlds: Map<number, World[]> = new Map();
 		for (const world of this.document.worlds) {
@@ -2210,6 +2231,33 @@ class WorldEmitter extends Emitter {
 				resourceEmitters: []
 			}
 		};
+	}
+
+	/**
+	 * Returns whether the world declares any asynchronous import (freestanding
+	 * function or resource method/static method). Such imports require the
+	 * asynchronous binding.
+	 */
+	private hasAsyncImports(): boolean {
+		const imports = this.world.imports;
+		if (imports === undefined) {
+			return false;
+		}
+		for (const item of Object.values(imports)) {
+			if (ObjectKind.isFuncObject(item)) {
+				if (Callable.isAsync(item.function)) {
+					return true;
+				}
+			} else if (ObjectKind.isInterfaceObject(item)) {
+				const iface = this.context.symbols.getInterface(item.interface);
+				for (const func of Object.values(iface.functions)) {
+					if (Callable.isAsync(func)) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
 	}
 
 	public build(): void {
@@ -2641,13 +2689,26 @@ class WorldEmitter extends Emitter {
 			code.push(`};`);
 		}
 
-		code.push(`export function bind(service: ${name}.Imports, code: ${MetaModel.Code}, context?: ${MetaModel.ComponentModelContext}): Promise<${name}.Exports>;`);
-		code.push(`export function bind(service: ${name}.Imports.Promisified, code: ${MetaModel.Code}, port: ${MetaModel.ConnectionPort}, context?: ${MetaModel.ComponentModelContext}): Promise<${name}.Exports.Promisified>;`);
-		code.push(`export function bind(service: ${name}.Imports | ${name}.Imports.Promisified, code: ${MetaModel.Code}, portOrContext?: ${MetaModel.ConnectionPort} | ${MetaModel.ComponentModelContext}, context?: ${MetaModel.ComponentModelContext} | undefined): Promise<${name}.Exports> | Promise<${name}.Exports.Promisified> {`);
-		code.increaseIndent();
-		code.push(`return ${MetaModel.bind}(_, service, code, portOrContext, context);`);
-		code.decreaseIndent();
-		code.push(`}`);
+		// Asynchronous imports cannot be served by the synchronous binding: the
+		// synchronous canonical ABI cannot await a host implementation that returns a
+		// Promise. In that case only the asynchronous (worker) binding is generated so
+		// that TypeScript rejects combinations the runtime cannot support.
+		if (this.hasAsyncImports()) {
+			code.push(`export function bind(service: ${name}.Imports.Promisified, code: ${MetaModel.Code}, port: ${MetaModel.ConnectionPort}, context?: ${MetaModel.ComponentModelContext}): Promise<${name}.Exports.Promisified>;`);
+			code.push(`export function bind(service: ${name}.Imports.Promisified, code: ${MetaModel.Code}, port: ${MetaModel.ConnectionPort}, context?: ${MetaModel.ComponentModelContext}): Promise<${name}.Exports.Promisified> {`);
+			code.increaseIndent();
+			code.push(`return ${MetaModel.bind}(_, service, code, port, context);`);
+			code.decreaseIndent();
+			code.push(`}`);
+		} else {
+			code.push(`export function bind(service: ${name}.Imports, code: ${MetaModel.Code}, context?: ${MetaModel.ComponentModelContext}): Promise<${name}.Exports>;`);
+			code.push(`export function bind(service: ${name}.Imports.Promisified, code: ${MetaModel.Code}, port: ${MetaModel.ConnectionPort}, context?: ${MetaModel.ComponentModelContext}): Promise<${name}.Exports.Promisified>;`);
+			code.push(`export function bind(service: ${name}.Imports | ${name}.Imports.Promisified, code: ${MetaModel.Code}, portOrContext?: ${MetaModel.ConnectionPort} | ${MetaModel.ComponentModelContext}, context?: ${MetaModel.ComponentModelContext} | undefined): Promise<${name}.Exports> | Promise<${name}.Exports.Promisified> {`);
+			code.increaseIndent();
+			code.push(`return ${MetaModel.bind}(_, service, code, portOrContext, context);`);
+			code.decreaseIndent();
+			code.push(`}`);
+		}
 
 		code.decreaseIndent();
 		code.push('}');
@@ -3107,10 +3168,14 @@ class FunctionEmitter extends MemberEmitter {
 
 	public doEmitMetaModel(code: Code, params: string[][], result: string | undefined): void {
 		const name = this.context.nameProvider.func.name(this.func);
+		// Async functions use a dedicated meta model type so that the runtime can tell
+		// asynchronous from synchronous callables (e.g. to reject synchronous bindings
+		// for asynchronous imports).
+		const metaModelType = Callable.isAsyncFunction(this.func) ? 'AsyncFunctionType' : 'FunctionType';
 		if (params.length === 0) {
-			code.push(`export const ${name} = new $wcm.FunctionType<${this.getTypeParam()}>('${this.func.name}', [], ${result});`);
+			code.push(`export const ${name} = new $wcm.${metaModelType}<${this.getTypeParam()}>('${this.func.name}', [], ${result});`);
 		} else {
-			code.push(`export const ${name} = new $wcm.FunctionType<${this.getTypeParam()}>('${this.func.name}',[`);
+			code.push(`export const ${name} = new $wcm.${metaModelType}<${this.getTypeParam()}>('${this.func.name}',[`);
 			code.increaseIndent();
 			for (const [name, type] of params) {
 				code.push(`['${name}', ${type}],`);
@@ -3882,7 +3947,7 @@ namespace ResourceEmitter {
 		}
 
 		protected getMetaModelInfo(): [string, string] {
-			return ['addMethod', 'MethodType'];
+			return ['addMethod', Callable.isAsyncMethod(this.callable) ? 'AsyncMethodType' : 'MethodType'];
 		}
 
 		protected getTypeQualifier(): string {
@@ -3911,7 +3976,7 @@ namespace ResourceEmitter {
 		}
 
 		protected getMetaModelInfo(): [string, string] {
-			return ['addStaticMethod', 'StaticMethodType'];
+			return ['addStaticMethod', Callable.isAsyncStaticMethod(this.callable) ? 'AsyncStaticMethodType' : 'StaticMethodType'];
 		}
 
 		protected getTypeQualifier(): string {
@@ -4063,7 +4128,11 @@ function CallableEmitter<C extends Callable, P extends Interface | ResourceType 
 		private getMetaModelParamsAndReturnType(): [string[][], string | undefined] {
 			const { nameProvider } = this.context;
 			const metaDataParams: string[][] = [];
-			const start: number = Callable.isMethod(this.callable) ? 1 : 0;
+			// Resource methods (synchronous and asynchronous) carry an implicit `self`
+			// receiver as their first WIT parameter. The meta model must not expose it as
+			// a regular parameter: the runtime strips the receiver before decoding the
+			// business parameters (see `MethodType.callService`/`callServiceAsync`).
+			const start: number = Callable.isMethod(this.callable) || Callable.isAsyncMethod(this.callable) ? 1 : 0;
 			for (let i = start; i < this.callable.params.length; i++) {
 				const param = this.callable.params[i];
 				const paramName = this.context.nameProvider.parameter.name(param);

@@ -5,7 +5,7 @@
 import RAL from './ral';
 
 export {
-	$exports, $imports, $main, Alignment, AnyComponentModelType, BaseMemoryRange, BigInt64ArrayType, BigUint64ArrayType, BorrowType, Code, ComponentModelContext,
+	$exports, $imports, $main, Alignment, AnyComponentModelType, AsyncFunctionType, AsyncMethodType, AsyncStaticMethodType, BaseMemoryRange, BigInt64ArrayType, BigUint64ArrayType, BorrowType, Code, ComponentModelContext,
 	ComponentModelTrap, ComponentModelType, ComponentModelTypeKind, ConstructorType, DestructorType, Encodings, EnumType, FlagsType,
 	FlatType, FlatTypeKind, FlatValuesIter, FunctionType, Int16ArrayType, Int32ArrayType, Int8ArrayType, InterfaceType, JArray,
 	JEnum, JType, ListType, MainConnection, Memory, MemoryError, MemoryExports, MemoryRange, MethodType, OptionType, Options, OwnType, PackageType,
