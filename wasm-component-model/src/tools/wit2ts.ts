@@ -23,14 +23,175 @@ export function processDocument(document: Document, options: ResolvedOptions): v
 }
 
 /**
- * Creates the error thrown for type kinds that cannot be represented with the
- * synchronous canonical ABI implemented by this runtime. `future` and
- * `stream` are only meaningful with the Component Model async ABI (WASI 0.3).
+ * Creates the error thrown for type kinds that wit2ts does not implement.
+ *
+ * The Component Model allows `future` and `stream` in both synchronous and
+ * asynchronous function signatures; their values are represented as i32
+ * handles in either ABI. This is a limitation of wit2ts (it does not implement
+ * the types or the runtime handle operations), not a restriction of the
+ * specification.
  */
 function unsupportedTypeKindError(kind: 'future' | 'stream', type?: Type): Error {
 	const name = type !== undefined && Type.hasName(type) ? ` '${type.name}'` : '';
 	const description = kind === 'future' ? 'Future' : 'Stream';
-	return new Error(`The type kind '${kind}'${name} is not supported by wit2ts. ${description} types are only meaningful with the Component Model async ABI (WASI 0.3), which this runtime does not implement.`);
+	return new Error(`The type kind '${kind}'${name} is not supported by wit2ts. wit2ts does not implement ${description} types or their runtime handle operations.`);
+}
+
+interface UnsupportedType {
+	readonly kind: 'future' | 'stream';
+	readonly type: Type;
+}
+
+/**
+ * Finds an unsupported `future` or `stream` type that is reachable from the
+ * given packages. This mirrors what the generator emits: the interfaces and
+ * worlds of the selected packages, interfaces/types imported by those worlds,
+ * and the complete type graph used by callables and type definitions.
+ *
+ * Types that only belong to filtered out packages are not visited, so they
+ * cannot make a generation fail.
+ */
+function findUnsupportedType(document: Document, packageRefs: readonly number[]): UnsupportedType | undefined {
+	const visitedTypes = new Set<number>();
+	const visitedInterfaces = new Set<number>();
+	const visitedWorlds = new Set<number>();
+
+	function visitTypeReference(ref: TypeReference | null | undefined): UnsupportedType | undefined {
+		return typeof ref === 'number' ? visitType(ref) : undefined;
+	}
+
+	function visitType(ref: number): UnsupportedType | undefined {
+		if (visitedTypes.has(ref)) {
+			return undefined;
+		}
+		visitedTypes.add(ref);
+		const type = document.types[ref];
+		if (type === undefined) {
+			return undefined;
+		}
+		if (Type.isFutureType(type) || Type.isStreamType(type)) {
+			return { kind: Type.isStreamType(type) ? 'stream' : 'future', type };
+		}
+		if (Type.isReferenceType(type)) {
+			return visitTypeReference(type.kind.type);
+		} else if (Type.isListType(type)) {
+			return visitTypeReference(type.kind.list);
+		} else if (Type.isOptionType(type)) {
+			return visitTypeReference(type.kind.option);
+		} else if (Type.isTupleType(type)) {
+			for (const item of type.kind.tuple.types) {
+				const result = visitTypeReference(item);
+				if (result !== undefined) {
+					return result;
+				}
+			}
+		} else if (Type.isResultType(type)) {
+			return visitTypeReference(type.kind.result.ok) ?? visitTypeReference(type.kind.result.err);
+		} else if (Type.isRecordType(type)) {
+			for (const field of type.kind.record.fields) {
+				const result = visitTypeReference(field.type);
+				if (result !== undefined) {
+					return result;
+				}
+			}
+		} else if (Type.isVariantType(type)) {
+			for (const item of type.kind.variant.cases) {
+				const result = visitTypeReference(item.type);
+				if (result !== undefined) {
+					return result;
+				}
+			}
+		} else if (Type.isBorrowHandleType(type)) {
+			return visitTypeReference(type.kind.handle.borrow);
+		} else if (Type.isOwnHandleType(type)) {
+			return visitTypeReference(type.kind.handle.own);
+		}
+		return undefined;
+	}
+
+	function visitCallable(callable: Callable): UnsupportedType | undefined {
+		for (const param of callable.params) {
+			const result = visitTypeReference(param.type);
+			if (result !== undefined) {
+				return result;
+			}
+		}
+		return callable.result !== undefined ? visitTypeReference(callable.result) : undefined;
+	}
+
+	function visitInterface(ref: number): UnsupportedType | undefined {
+		if (visitedInterfaces.has(ref)) {
+			return undefined;
+		}
+		visitedInterfaces.add(ref);
+		const iface = document.interfaces[ref];
+		if (iface === undefined) {
+			return undefined;
+		}
+		for (const typeRef of Object.values(iface.types)) {
+			const result = visitType(typeRef);
+			if (result !== undefined) {
+				return result;
+			}
+		}
+		for (const callable of Object.values(iface.functions)) {
+			const result = visitCallable(callable);
+			if (result !== undefined) {
+				return result;
+			}
+		}
+		return undefined;
+	}
+
+	function visitWorld(ref: number): UnsupportedType | undefined {
+		if (visitedWorlds.has(ref)) {
+			return undefined;
+		}
+		visitedWorlds.add(ref);
+		const world = document.worlds[ref];
+		if (world === undefined) {
+			return undefined;
+		}
+		for (const members of [world.imports, world.exports]) {
+			if (members === undefined) {
+				continue;
+			}
+			for (const item of Object.values(members)) {
+				let result: UnsupportedType | undefined;
+				if (ObjectKind.isFuncObject(item)) {
+					result = visitCallable(item.function);
+				} else if (ObjectKind.isInterfaceObject(item)) {
+					result = visitInterface(InterfaceObjectId.isNumber(item.interface) ? item.interface : item.interface.id);
+				} else if (ObjectKind.isTypeObject(item)) {
+					result = visitTypeReference(item.type);
+				}
+				if (result !== undefined) {
+					return result;
+				}
+			}
+		}
+		return undefined;
+	}
+
+	for (const packageRef of packageRefs) {
+		const pkg = document.packages[packageRef];
+		if (pkg === undefined) {
+			continue;
+		}
+		for (const iface of Object.values(pkg.interfaces)) {
+			const result = visitInterface(iface);
+			if (result !== undefined) {
+				return result;
+			}
+		}
+		for (const world of Object.values(pkg.worlds)) {
+			const result = visitWorld(world);
+			if (result !== undefined) {
+				return result;
+			}
+		}
+	}
+	return undefined;
 }
 
 interface Printers {
@@ -1899,17 +2060,35 @@ class DocumentEmitter {
 	}
 
 	public build(): void {
-		// Reject type kinds that cannot be mapped onto the synchronous canonical ABI
-		// before any code is generated. This guarantees that a failed generation never
-		// leaves partially written files behind (the emitters write in `emit`).
-		for (const type of this.document.types) {
-			if (Type.isFutureType(type)) {
-				throw unsupportedTypeKindError('future', type);
-			} else if (Type.isStreamType(type)) {
-				throw unsupportedTypeKindError('stream', type);
+		// Reject type kinds that wit2ts does not implement before any code is
+		// generated. This guarantees that a failed generation never leaves
+		// partially written files behind (the emitters write in `emit`).
+		//
+		// Without a filter every package is generated, so every type is checked.
+		// With a filter only the selected packages and the types they actually
+		// depend on are checked: an unrelated package containing a future/stream
+		// must not make the filtered generation fail.
+		const regExp = this.options.filter !== undefined ? new RegExp(`${this.options.filter}:`) : undefined;
+		if (regExp === undefined) {
+			for (const type of this.document.types) {
+				if (Type.isFutureType(type)) {
+					throw unsupportedTypeKindError('future', type);
+				} else if (Type.isStreamType(type)) {
+					throw unsupportedTypeKindError('stream', type);
+				}
+			}
+		} else {
+			const packageRefs: number[] = [];
+			for (const [index, pkg] of this.document.packages.entries()) {
+				if (regExp.test(pkg.name)) {
+					packageRefs.push(index);
+				}
+			}
+			const unsupported = findUnsupportedType(this.document, packageRefs);
+			if (unsupported !== undefined) {
+				throw unsupportedTypeKindError(unsupported.kind, unsupported.type);
 			}
 		}
-		const regExp = this.options.filter !== undefined ? new RegExp(`${this.options.filter}:`) : undefined;
 		const package2Worlds: Map<number, World[]> = new Map();
 		for (const world of this.document.worlds) {
 			// Ignore import worlds. They are used to include in other worlds

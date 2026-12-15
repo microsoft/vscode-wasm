@@ -21,7 +21,7 @@ The runtime implements the synchronous canonical ABI. Async functions are theref
 - Async **exports** invoked through the synchronous binding return a `Promise`.
 - Async **imports** cannot be served by the synchronous binding: such imports are bound through the asynchronous (worker) binding, which awaits the host function. A synchronous bind of a world that declares async imports is rejected, and `wit2ts` only generates the asynchronous `bind` overload for such worlds so that TypeScript rejects the combination at compile time.
 
-The `future` and `stream` types, which are only meaningful for async lift/lower, are rejected with a clear error instead of producing incorrect type mappings.
+The `future` and `stream` types are not supported by `wit2ts` itself: it does not implement the types or the runtime handle operations they require, so they are rejected with a clear error instead of producing incorrect type mappings. This is a limitation of `wit2ts`, not of the Component Model, which allows these types in both synchronous and asynchronous function signatures (their values are represented as i32 handles in either ABI).
 
 ## History
 

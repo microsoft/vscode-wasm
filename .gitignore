@@ -122,3 +122,5 @@ testbeds/python/wasm/**
 !testbeds/cpp/out/hello.wasm
 !wasm-component-model/src/node/test/data/async-runtime.wat
 !wasm-component-model/src/node/test/data/async-runtime.wasm
+!wasm-component-model/src/node/test/data/async-import-runtime.wat
+!wasm-component-model/src/node/test/data/async-import-runtime.wasm

@@ -1,0 +1,11 @@
+(module
+  (import "$root" "async-log" (func $asyncLog (param i32) (result i32)))
+  (memory (export "memory") 1)
+  (global $next (mut i32) (i32.const 8))
+  (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+    (local $ret i32)
+    (local.set $ret (global.get $next))
+    (global.set $next (i32.add (global.get $next) (local.get 3)))
+    (local.get $ret))
+  (func (export "trigger") (param i32) (result i32)
+    (call $asyncLog (local.get 0))))

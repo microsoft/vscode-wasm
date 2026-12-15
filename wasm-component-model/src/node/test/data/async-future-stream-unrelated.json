@@ -1,0 +1,65 @@
+{
+	"worlds": [
+		{
+			"name": "selected",
+			"imports": {},
+			"exports": {
+				"calc": {
+					"function": {
+						"name": "calc",
+						"kind": "freestanding",
+						"params": [
+							{
+								"name": "value",
+								"type": "u32"
+							}
+						],
+						"result": "u32"
+					}
+				}
+			},
+			"package": 0
+		},
+		{
+			"name": "bad",
+			"imports": {},
+			"exports": {
+				"wait": {
+					"function": {
+						"name": "wait",
+						"kind": "freestanding",
+						"params": [],
+						"result": 0
+					}
+				}
+			},
+			"package": 1
+		}
+	],
+	"interfaces": [],
+	"types": [
+		{
+			"name": null,
+			"kind": {
+				"future": "u32"
+			},
+			"owner": null
+		}
+	],
+	"packages": [
+		{
+			"name": "wanted:selected",
+			"interfaces": {},
+			"worlds": {
+				"selected": 0
+			}
+		},
+		{
+			"name": "other:bad",
+			"interfaces": {},
+			"worlds": {
+				"bad": 1
+			}
+		}
+	]
+}

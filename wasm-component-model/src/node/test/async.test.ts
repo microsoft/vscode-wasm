@@ -6,12 +6,14 @@ import assert from 'assert';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { Worker } from 'node:worker_threads';
 
 import RIL from '../ril';
-import { AsyncFunctionType, AsyncMethodType, AsyncStaticMethodType, FunctionType, Memory, MethodType, StaticMethodType, WasmContext } from '../../common/api.js';
+import { AsyncFunctionType, AsyncMethodType, AsyncStaticMethodType, FunctionType, Memory, MethodType, StaticMethodType, WasmContext, u32 } from '../../common/api.js';
 import { processDocument } from '../../tools/wit2ts';
 import type { Document } from '../../tools/wit-json';
 import type { ResolvedOptions } from '../../tools/options';
+import { asyncImportWorld } from './workers/asyncImportWorld';
 import ts = require('typescript');
 
 RIL.install();
@@ -190,7 +192,7 @@ suite('wit2ts async component model', () => {
 			withOutDir(outDir => {
 				assert.throws(
 					() => generate(loadJson('async-future-stream.json'), outDir, 'async-future-stream.json'),
-					(error: Error) => error.message.startsWith('The type kind \'stream\' is not supported by wit2ts. Stream types are only meaningful with the Component Model async ABI (WASI 0.3)'),
+					(error: Error) => error.message.startsWith('The type kind \'stream\' is not supported by wit2ts. wit2ts does not implement Stream types or their runtime handle operations.'),
 					'stream must fail with a precise error, not "Unknown type kind"');
 				// Nothing may be written when the document is rejected.
 				assert.deepStrictEqual(fs.readdirSync(outDir), [], 'no partial output may be produced');
@@ -202,6 +204,45 @@ suite('wit2ts async component model', () => {
 				assert.throws(
 					() => generate(loadJson('async-future-stream.json'), outDir, 'async-future-stream.json'),
 					(error: Error) => /The type kind 'future'|The type kind 'stream'/.test(error.message));
+			});
+		});
+
+		test('a filtered package ignores future/stream types of unrelated packages', () => {
+			withOutDir(outDir => {
+				const document = loadJson('async-future-stream-unrelated.json');
+				const options = resolveOptions(outDir, path.join(dataDir(), 'async-future-stream-unrelated.json'));
+				options.filter = 'wanted';
+				processDocument(document, options);
+
+				assert.deepStrictEqual(fs.readdirSync(outDir), ['selected.ts'], 'only the selected package may be emitted');
+				const code = readGenerated(outDir, 'selected.ts');
+				assert.ok(code.includes('calc'), 'the selected package must be generated normally');
+			});
+		});
+
+		test('a filtered package still rejects future/stream dependencies of imported interfaces', () => {
+			withOutDir(outDir => {
+				const document = loadJson('async-future-stream-dependency.json');
+				const options = resolveOptions(outDir, path.join(dataDir(), 'async-future-stream-dependency.json'));
+				options.filter = 'wanted';
+				assert.throws(
+					() => processDocument(document, options),
+					(error: Error) => error.message.startsWith('The type kind \'stream\' is not supported by wit2ts. wit2ts does not implement Stream types or their runtime handle operations.'),
+					'a dependency of a selected package must still be rejected');
+				assert.deepStrictEqual(fs.readdirSync(outDir), [], 'no partial output may be produced');
+			});
+		});
+
+		test('a filtered package rejects future/stream types nested in its type graph', () => {
+			withOutDir(outDir => {
+				const document = loadJson('async-future-stream-nested.json');
+				const options = resolveOptions(outDir, path.join(dataDir(), 'async-future-stream-nested.json'));
+				options.filter = 'wanted';
+				assert.throws(
+					() => processDocument(document, options),
+					(error: Error) => error.message.startsWith('The type kind \'future\' is not supported by wit2ts. wit2ts does not implement Future types or their runtime handle operations.'),
+					'the type graph of a selected package must be traversed');
+				assert.deepStrictEqual(fs.readdirSync(outDir), [], 'no partial output may be produced');
 			});
 		});
 
@@ -335,18 +376,53 @@ suite('wit2ts async component model', () => {
 			assert.strictEqual((result as Promise<unknown>).constructor, Promise, 'async static method export must resolve asynchronously');
 		});
 
-		test('async service method through the asynchronous path awaits the host function', async () => {
-			const method = new AsyncMethodType('[method]engine.notify', [], undefined);
-			let called = false;
+		test('async service method through the asynchronous path awaits the host function and strips the object handle', async () => {
+			// The generated meta model only contains the business parameters; the
+			// implicit WIT `self` receiver is sent as a flat object handle in front of
+			// them and is stripped by callServiceAsync.
+			const method = new AsyncMethodType('[method]engine.notify', [['msg', u32]], undefined);
+			const received: number[] = [];
 			// The wasm calls back with the object handle as the first flat parameter.
 			const result = await method.callServiceAsync(
 				Memory.Null,
 				'notify',
-				[1],
-				{ getResource: () => ({ notify: async () => { called = true; return; } }) } as any,
+				[1, 7],
+				{ getResource: () => ({ notify: async (msg: number) => { received.push(msg); } }) } as any,
 				{} as any);
-			assert.strictEqual(called, true, 'the host method must have been awaited');
+			assert.deepStrictEqual(received, [7], 'only the business parameter may reach the host method');
 			assert.strictEqual(result, undefined, 'void async method must resolve to undefined');
+		});
+
+		test('async import through the worker binding completes the full wasm/host round trip', async function () {
+			this.timeout(30000);
+			let notifyInvoked!: () => void;
+			const invoked = new Promise<void>(resolve => { notifyInvoked = resolve; });
+			let releaseHost!: () => void;
+			const hostGate = new Promise<void>(resolve => { releaseHost = resolve; });
+			const received: number[] = [];
+			const service = {
+				asyncLog: async (msg: number) => {
+					received.push(msg);
+					notifyInvoked();
+					await hostGate;
+					return msg + 1;
+				}
+			};
+			const worker = new Worker(path.join(__dirname, 'workers', 'asyncImportWorker.js'));
+			try {
+				const module = await compileFixture('async-import-runtime.wasm');
+				const { $main } = await import('../../common/api.js');
+				const api = await $main.bind(asyncImportWorld, service, { module }, worker);
+
+				const pending = api.trigger(41);
+				assert.ok(pending instanceof Promise, 'worker-based exports must return a Promise');
+				await withTimeout(invoked, 5000, 'the wasm import must reach the host service');
+				assert.deepStrictEqual(received, [41], 'the lowered argument must arrive at the host function');
+				releaseHost();
+				assert.strictEqual(await pending, 42, 'the host Promise result must flow back through wasm');
+			} finally {
+				await worker.terminate();
+			}
 		});
 
 		test('async import service path rejects when bound synchronously', () => {
@@ -367,19 +443,6 @@ suite('wit2ts async component model', () => {
 			assert.strictEqual(new AsyncStaticMethodType('[static]r.f', [], undefined).isAsync, true);
 			assert.strictEqual(new StaticMethodType('[static]r.f', [], undefined).isAsync, false);
 		});
-
-		test('async resource method keeps only business parameters in its meta model params', () => {
-			// The implicit self parameter is a borrow handle; use the u32 fixture as a
-			// stand-in for it because this test only inspects param names, not the type.
-			const method = new AsyncMethodType('[method]engine.notify', [['self', u32Fixture()], ['msg', stringFixture()]], undefined);
-			assert.strictEqual(method.params.length, 2, 'WIT params include the implicit self');
-			// The runtime meta model params are passed as-is (including self) to the
-			// constructor; the generator is responsible for stripping self before
-			// emitting. Here we assert that the Callable base keeps the WIT params so
-			// that callService can strip the first one.
-			assert.strictEqual(method.params[0][0], 'self');
-			assert.strictEqual(method.params[1][0], 'msg');
-		});
 	});
 });
 
@@ -397,9 +460,19 @@ function stringFixture(): any {
 	return { flatTypes: [], size: 8, alignment: 4, liftFlat: () => '', load: () => '', lowerFlat: () => { }, store: () => { }, alloc: () => ({ ptr: 0 }) };
 }
 
-async function compileFixture(): Promise<WebAssembly.Module> {
-	const bits = fs.readFileSync(path.join(dataDir(), 'async-runtime.wasm'));
+async function compileFixture(name: string = 'async-runtime.wasm'): Promise<WebAssembly.Module> {
+	const bits = fs.readFileSync(path.join(dataDir(), name));
 	return WebAssembly.compile(bits);
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+	return new Promise<T>((resolve, reject) => {
+		const handle = setTimeout(() => reject(new Error(`${message} (timeout after ${timeoutMs} ms)`)), timeoutMs);
+		promise.then(
+			(value) => { clearTimeout(handle); resolve(value); },
+			(error) => { clearTimeout(handle); reject(error); }
+		);
+	});
 }
 
 async function bindFixture(world: any, service: any, module: WebAssembly.Module): Promise<any> {

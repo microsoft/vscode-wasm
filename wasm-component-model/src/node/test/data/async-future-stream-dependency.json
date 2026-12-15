@@ -1,0 +1,97 @@
+{
+	"worlds": [
+		{
+			"name": "clean",
+			"imports": {},
+			"exports": {
+				"calc": {
+					"function": {
+						"name": "calc",
+						"kind": "freestanding",
+						"params": [
+							{
+								"name": "value",
+								"type": "u32"
+							}
+						],
+						"result": "u32"
+					}
+				}
+			},
+			"package": 0
+		},
+		{
+			"name": "selected",
+			"imports": {
+				"bad": {
+					"interface": {
+						"id": 0
+					}
+				}
+			},
+			"exports": {
+				"calc": {
+					"function": {
+						"name": "calc",
+						"kind": "freestanding",
+						"params": [
+							{
+								"name": "value",
+								"type": "u32"
+							}
+						],
+						"result": "u32"
+					}
+				}
+			},
+			"package": 1
+		}
+	],
+	"interfaces": [
+		{
+			"name": "bad",
+			"types": {},
+			"functions": {
+				"produce": {
+					"name": "produce",
+					"kind": "freestanding",
+					"params": [],
+					"result": 0
+				}
+			},
+			"package": 2
+		}
+	],
+	"types": [
+		{
+			"name": null,
+			"kind": {
+				"stream": "u8"
+			},
+			"owner": null
+		}
+	],
+	"packages": [
+		{
+			"name": "wanted:clean",
+			"interfaces": {},
+			"worlds": {
+				"clean": 0
+			}
+		},
+		{
+			"name": "wanted:selected",
+			"interfaces": {},
+			"worlds": {
+				"selected": 1
+			}
+		},
+		{
+			"name": "other:bad",
+			"interfaces": {
+				"bad": 0
+			},
+			"worlds": {}
+		}
+	]
+}

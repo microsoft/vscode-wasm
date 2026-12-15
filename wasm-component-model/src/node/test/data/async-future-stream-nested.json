@@ -1,0 +1,104 @@
+{
+	"worlds": [
+		{
+			"name": "clean",
+			"imports": {},
+			"exports": {
+				"calc": {
+					"function": {
+						"name": "calc",
+						"kind": "freestanding",
+						"params": [
+							{
+								"name": "value",
+								"type": "u32"
+							}
+						],
+						"result": "u32"
+					}
+				}
+			},
+			"package": 0
+		},
+		{
+			"name": "selected",
+			"imports": {},
+			"exports": {
+				"calc": {
+					"function": {
+						"name": "calc",
+						"kind": "freestanding",
+						"params": [
+							{
+								"name": "value",
+								"type": "u32"
+							}
+						],
+						"result": "u32"
+					}
+				}
+			},
+			"package": 1
+		}
+	],
+	"interfaces": [
+		{
+			"name": "types",
+			"types": {
+				"holder": 0
+			},
+			"functions": {},
+			"package": 1
+		}
+	],
+	"types": [
+		{
+			"name": "holder",
+			"kind": {
+				"record": {
+					"fields": [
+						{
+							"name": "value",
+							"type": 1
+						}
+					]
+				}
+			},
+			"owner": {
+				"interface": 0
+			}
+		},
+		{
+			"name": null,
+			"kind": {
+				"option": 2
+			},
+			"owner": null
+		},
+		{
+			"name": null,
+			"kind": {
+				"future": "u32"
+			},
+			"owner": null
+		}
+	],
+	"packages": [
+		{
+			"name": "wanted:clean",
+			"interfaces": {},
+			"worlds": {
+				"clean": 0
+			}
+		},
+		{
+			"name": "wanted:selected",
+			"interfaces": {
+				"types": 0
+			},
+			"worlds": {
+				"selected": 1
+			}
+		}
+	]
+}
