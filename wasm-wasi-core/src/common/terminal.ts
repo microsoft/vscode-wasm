@@ -303,8 +303,7 @@ export class WasmPseudoterminalImpl implements WasmPseudoterminal {
 		this.state = state;
 		if (old !== state) {
 			if (state === PseudoterminalState.free || state === PseudoterminalState.idle) {
-				this.lineBuffer.clear();
-				this.lines = [];
+				// Keep type-ahead. It is echoed once a reader waits for it.
 				this.isStdInClosed = false;
 			}
 			this._onDidChangeState.fire({ old, new: state });
@@ -354,11 +353,21 @@ export class WasmPseudoterminalImpl implements WasmPseudoterminal {
 			throw new Error(`Already in readline mode`);
 		}
 		if (this.lines.length > 0) {
-			return Promise.resolve(this.lines.shift()!);
+			const line = this.lines.shift()!;
+			this.writeString(this.replaceNewlines(line));
+			return Promise.resolve(line);
 		}
 		if (this.isStdInClosed) {
 			return Promise.resolve('');
 		} else {
+			const pending = this.lineBuffer.getLine();
+			if (pending.length > 0) {
+				const cursor = this.lineBuffer.getCursor();
+				this.lineBuffer.moveCursorEndOfLine();
+				const back = this.lineBuffer.getCursor() - cursor;
+				this.lineBuffer.moveCursorRelative(-back);
+				this.writeString(pending + '\x1b[D'.repeat(back));
+			}
 			return new Promise((resolve) => {
 				this.readlineCallback = resolve;
 			});
@@ -438,7 +447,7 @@ export class WasmPseudoterminalImpl implements WasmPseudoterminal {
 					if (content !== undefined) {
 						this.eraseLine();
 						this.lineBuffer.setContent(content);
-						this.writeString(content);
+						this.echo(content);
 					} else {
 						this.bell();
 					}
@@ -452,7 +461,7 @@ export class WasmPseudoterminalImpl implements WasmPseudoterminal {
 					if (content !== undefined) {
 						this.eraseLine();
 						this.lineBuffer.setContent(content);
-						this.writeString(content);
+						this.echo(content);
 					} else {
 						this.bell();
 					}
@@ -460,10 +469,10 @@ export class WasmPseudoterminalImpl implements WasmPseudoterminal {
 				break;
 			case '\x08': // shift+backspace
 			case '\x7F': // backspace
-				this.lineBuffer.backspace() ? this._onDidWrite.fire('\x1b[D\x1b[P') : this.bell();
+				this.lineBuffer.backspace() ? this.echo('\x1b[D\x1b[P') : this.bell();
 				break;
 			case '\x1b[3~': // delete key
-				this.lineBuffer.del() ? this._onDidWrite.fire('\x1b[P'): this.bell();
+				this.lineBuffer.del() ? this.echo('\x1b[P') : this.bell();
 				break;
 			case '\r': // enter
 				this.handleEnter();
@@ -471,9 +480,9 @@ export class WasmPseudoterminalImpl implements WasmPseudoterminal {
 			default:
 				this.lineBuffer.insert(data);
 				if (!this.lineBuffer.isCursorAtEnd()) {
-					this._onDidWrite.fire('\x1b[@');
+					this.echo('\x1b[@');
 				}
-				this._onDidWrite.fire(data);
+				this.echo(data);
 				if (this.commandHistory !== undefined) {
 					this.commandHistory.update(this.lineBuffer.getLine());
 				}
@@ -490,15 +499,16 @@ export class WasmPseudoterminalImpl implements WasmPseudoterminal {
 	}
 
 	private handleEnter(): void {
-		this._onDidWrite.fire('\r\n');
+		this.echo('\r\n');
 		const line = this.lineBuffer.getLine();
 		this.lineBuffer.clear();
-		this.lines.push(line);
+		// Keep the terminator, so an empty string from `readline()` always means end of input.
+		this.lines.push(`${line}\n`);
 		if (this.commandHistory !== undefined) {
 			this.commandHistory.markExecuted();
 		}
 		if (this.readlineCallback !== undefined) {
-			const result = this.lines.shift()! + '\n';
+			const result = this.lines.shift()!;
 			this.readlineCallback(result);
 			this.readlineCallback = undefined;
 		}
@@ -511,13 +521,23 @@ export class WasmPseudoterminalImpl implements WasmPseudoterminal {
 		if (line.length > 0) {
 			this.lines.push(line);
 		}
-		if (this.readlineCallback !== undefined && this.lines.length > 0) {
-			const result = this.lines.shift()!;
+		if (this.readlineCallback !== undefined) {
+			// An empty result signals end of input to a pending reader.
+			const result = this.lines.length > 0 ? this.lines.shift()! : '';
 			this.readlineCallback(result);
 			this.readlineCallback = undefined;
 		}
 	}
-
+	/**
+	 * Echoes input only while a reader waits for it.
+	 *
+	 * Type-ahead stays hidden, so it does not mix with the output of a running command.
+	 */
+	private echo(str: string): void {
+		if (this.readlineCallback !== undefined) {
+			this._onDidWrite.fire(str);
+		}
+	}
 	private adjustCursor(success: boolean, oldCursor: number, newCursor: number): void {
 		if (!success) {
 			this.bell();
@@ -527,7 +547,7 @@ export class WasmPseudoterminalImpl implements WasmPseudoterminal {
 		const change = oldCursor - newCursor;
 		const code = change > 0 ? 'D' : 'C';
 		const sequence = `\x1b[${code}`.repeat(Math.abs(change));
-		this._onDidWrite.fire(sequence);
+		this.echo(sequence);
 	}
 
 	private eraseLine(): void {
@@ -535,11 +555,11 @@ export class WasmPseudoterminalImpl implements WasmPseudoterminal {
 		// Move cursor back to the start of the prompt
 		this.adjustCursor(true, cursor, 0);
 		// erase until end of line
-		this._onDidWrite.fire(`\x1b[0J`);
+		this.echo(`\x1b[0J`);
 	}
 
 	private bell() {
-		this._onDidWrite.fire('\x07');
+		this.echo('\x07');
 	}
 
 	private static terminalRegExp = /(\r\n)|(\n)/gm;
