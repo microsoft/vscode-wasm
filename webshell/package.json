@@ -29,6 +29,16 @@
 	],
 	"main": "./dist/desktop/extension.js",
 	"browser": "./dist/web/extension.js",
+	"exports": {
+		"./client": {
+			"types": "./dist/client.d.ts",
+			"default": "./dist/client.js"
+		},
+		"./stdio": {
+			"types": "./dist/stdio.d.ts",
+			"default": "./dist/stdio.js"
+		}
+	},
 	"activationEvents": [],
 	"contributes": {
 		"commands": [
@@ -52,6 +62,6 @@
 		"watch": "tsc -b tsconfig.json -w",
 		"clean": "rimraf lib && rimraf dist",
 		"lint": "eslint src",
-		"esbuild": "node ./bin/esbuild.js"
+		"esbuild": "node ./bin/esbuild.js && shx cp lib/common/client.d.ts lib/common/api.d.ts lib/common/types.d.ts lib/common/stdio.d.ts dist/"
 	}
 }

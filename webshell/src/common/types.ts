@@ -15,4 +15,5 @@ export type CommandHandler = (
 
 export interface HandlerTarget {
 	registerCommandHandler(command: string, handler: CommandHandler): void;
+	unregisterCommandHandler(command: string): void;
 }
