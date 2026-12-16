@@ -7,7 +7,7 @@ import RAL from '../ral';
 import assert from 'assert';
 
 import { Environment } from '../api';
-import { Advise, Ciovec, Clockid, Dirent, Errno, fd, Fdflags, fdflags, fdstat, Fdstat, Filestat, filestat, Filetype, Fstflags, Iovec, Lookupflags, Oflags, Prestat, rights, Rights, WasiError, Whence } from '../wasi';
+import { Advise, Ciovec, Clockid, Dirent, Errno, fd, Fdflags, fdflags, fdstat, Fdstat, Filestat, filestat, Filetype, Fstflags, Iovec, Lookupflags, Oflags, Prestat, rights, Rights, WasiError, Whence } from '../preview1/wasi';
 import { Memory, wasi } from './memory';
 import TestEnvironment from './testEnvironment';
 

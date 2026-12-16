@@ -4,9 +4,9 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { Uri } from 'vscode';
-import { size } from './baseTypes';
-import { CharacterDeviceDriver, DeviceDriverKind, DeviceId, NoSysDeviceDriver } from './deviceDriver';
-import { BaseFileDescriptor, FileDescriptor } from './fileDescriptor';
+import { size } from '../baseTypes';
+import { CharacterDeviceDriver, DeviceDriverKind, DeviceId, NoSysDeviceDriver } from '../deviceDriver';
+import { BaseFileDescriptor, FileDescriptor } from '../fileDescriptor';
 import { Errno, fd, Fdflags, fdflags, fdstat, filestat, Filetype, Rights, rights, WasiError } from './wasi';
 
 const PipeBaseRights: rights = Rights.fd_read | Rights.fd_fdstat_set_flags | Rights.fd_write |

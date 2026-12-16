@@ -6,7 +6,7 @@
 import { DeviceDriver } from './deviceDriver';
 import {
 	Errno, fd, fdflags, Filetype, filetype, oflags, Rights, rights, WasiError
-} from './wasi';
+} from './preview1/wasi';
 
 type DeviceId = bigint;
 

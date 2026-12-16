@@ -5,10 +5,10 @@
 import RIL from './ril';
 RIL.install();
 
-import { TraceWasiHost, Tracer, WasiHost} from '../common/host';
+import { TraceWasiHost, Tracer, WasiHost} from '../common/preview1/host';
 import { BrowserHostConnection } from './connection';
-import { ServiceMessage, StartThreadMessage, WorkerReadyMessage } from '../common/connection';
-import { CapturedPromise } from '../common/promises';
+import { ServiceMessage, StartThreadMessage, WorkerReadyMessage } from '../common/preview1/connection';
+import { CapturedPromise } from '../common/preview1/promises';
 
 class ThreadBrowserHostConnection extends BrowserHostConnection {
 

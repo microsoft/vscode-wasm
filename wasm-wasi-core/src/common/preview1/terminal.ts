@@ -4,8 +4,8 @@
  * ------------------------------------------------------------------------------------------ */
 import { Event, EventEmitter } from 'vscode';
 
-import { PseudoterminalState, Stdio, WasmPseudoterminal } from './api';
-import RAL from './ral';
+import { PseudoterminalState, Stdio, WasmPseudoterminal } from '../api';
+import RAL from '../ral';
 
 class LineBuffer {
 

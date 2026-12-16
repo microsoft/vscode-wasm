@@ -4,9 +4,9 @@
  *--------------------------------------------------------------------------------------------*/
 import assert from 'assert';
 
-import * as pipeDriver from '../pipeDriver';
-import { WritableStream } from '../streams';
-import { Errno, Fdflags, Fdstat, WasiError } from '../wasi';
+import * as pipeDriver from '../preview1/pipeDriver';
+import { WritableStream } from '../preview1/streams';
+import { Errno, Fdflags, Fdstat, WasiError } from '../preview1/wasi';
 
 suite('Pipe Driver Tests', () => {
 	test('non-blocking stdin', async () => {

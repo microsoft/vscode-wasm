@@ -2,28 +2,28 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-/// <reference path="../../typings/webAssemblyCommon.d.ts" preserve="true" />
+/// <reference path="../../../typings/webAssemblyCommon.d.ts" preserve="true" />
 
-import RAL from './ral';
+import RAL from '../ral';
 import { LogOutputChannel, Uri, WorkspaceFolder, window, workspace } from 'vscode';
 
 import type {
 	ExtensionLocationDescriptor, MemoryFileSystemDescriptor, MountPointDescriptor, ProcessOptions, StdioConsoleDescriptor, Stdio,
 	StdioFileDescriptor, VSCodeFileSystemDescriptor, WorkspaceFolderDescriptor, Readable, Writable, MountPointOptions, RootFileSystemOptions,
 	WasmPseudoterminal
-} from './api';
-import type { ptr, u32 } from './baseTypes';
-import type { FileSystemDeviceDriver } from './deviceDriver';
-import { FileDescriptors } from './fileDescriptor';
-import * as vrfs from './rootFileSystemDriver';
+} from '../api';
+import type { ptr, u32 } from '../baseTypes';
+import type { FileSystemDeviceDriver } from '../deviceDriver';
+import { FileDescriptors } from '../fileDescriptor';
+import * as vrfs from '../rootFileSystemDriver';
 import * as tdd from './terminalDriver';
 import * as pdd from './pipeDriver';
 import { DeviceWasiService, ProcessWasiService, EnvironmentWasiService, WasiService, Clock, ClockWasiService, EnvironmentOptions } from './service';
-import WasiKernel, { DeviceDrivers } from './kernel';
+import WasiKernel, { DeviceDrivers } from '../kernel';
 import { Errno, Fdflags, Lookupflags, exitcode } from './wasi';
-import { CharacterDeviceDriver } from './deviceDriver';
+import { CharacterDeviceDriver } from '../deviceDriver';
 import { WritableStream, ReadableStream } from './streams';
-import { WasmRootFileSystemImpl } from './fileSystem';
+import { WasmRootFileSystemImpl } from '../fileSystem';
 
 type $Stdio = {
 	in: NonNullable<Stdio['in']> | { kind: 'console' };

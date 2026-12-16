@@ -7,10 +7,10 @@ RIL.install();
 
 import { MessagePort, Worker, parentPort } from 'worker_threads';
 
-import { TraceWasiHost, Tracer, WasiHost} from '../common/host';
+import { TraceWasiHost, Tracer, WasiHost} from '../common/preview1/host';
 import { NodeHostConnection } from './connection';
-import { ServiceMessage, StartMainMessage, WorkerReadyMessage } from '../common/connection';
-import { CapturedPromise } from '../common/promises';
+import { ServiceMessage, StartMainMessage, WorkerReadyMessage } from '../common/preview1/connection';
+import { CapturedPromise } from '../common/preview1/promises';
 
 if (parentPort === null) {
 	throw new Error('This file is only intended to be run in a worker thread');

@@ -6,10 +6,10 @@ import { LogOutputChannel, Uri } from 'vscode';
 
 import RAL from '../common/ral';
 
-import { WasiProcess } from '../common/process';
-import { WasiService, ServiceConnection } from '../common/service';
+import { WasiProcess } from '../common/preview1/process';
+import { WasiService, ServiceConnection } from '../common/preview1/service';
 import type { ptr, u32 } from '../common/baseTypes';
-import type { ServiceMessage, StartMainMessage, StartThreadMessage, WorkerMessage } from '../common/connection';
+import type { ServiceMessage, StartMainMessage, StartThreadMessage, WorkerMessage } from '../common/preview1/connection';
 import type { ProcessOptions } from '../common/api';
 
 export class BrowserServiceConnection extends ServiceConnection {

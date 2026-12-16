@@ -4,8 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import RAL from '../common/ral';
-import { HostConnection } from '../common/host';
-import { ServiceMessage, WasiCallMessage, WorkerMessage } from '../common/connection';
+import { HostConnection } from '../common/preview1/host';
+import { ServiceMessage, WasiCallMessage, WorkerMessage } from '../common/preview1/connection';
 
 export abstract class BrowserHostConnection extends HostConnection {
 

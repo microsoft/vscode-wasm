@@ -2,11 +2,11 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { size } from './baseTypes';
+import { size } from '../baseTypes';
 import { fd, fdflags, fdstat, filestat, Filetype, Rights, rights } from './wasi';
-import { CharacterDeviceDriver, DeviceDriverKind, DeviceId, NoSysDeviceDriver } from './deviceDriver';
-import { BaseFileDescriptor, FileDescriptor } from './fileDescriptor';
-import RAL from './ral';
+import { CharacterDeviceDriver, DeviceDriverKind, DeviceId, NoSysDeviceDriver } from '../deviceDriver';
+import { BaseFileDescriptor, FileDescriptor } from '../fileDescriptor';
+import RAL from '../ral';
 import { Uri } from 'vscode';
 
 const ConsoleBaseRights: rights = Rights.fd_read | Rights.fd_fdstat_set_flags | Rights.fd_write |

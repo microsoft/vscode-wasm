@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as code from 'vscode';
-import * as wasi from './wasi';
+import * as wasi from './preview1/wasi';
 
 export namespace code2Wasi {
 	export function asFileType(fileType: code.FileType): wasi.filetype {

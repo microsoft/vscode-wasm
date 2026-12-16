@@ -6,13 +6,13 @@ import RAL from '../ral';
 
 import vscode from 'vscode';
 
-import { Clock, EnvironmentWasiService, NoSysWasiService, WasiService, ClockWasiService, EnvironmentOptions } from '../service';
+import { Clock, EnvironmentWasiService, NoSysWasiService, WasiService, ClockWasiService, EnvironmentOptions } from '../preview1/service';
 import { FileDescriptors } from '../fileDescriptor';
 import { Environment } from '../api';
 import { FileSystemDeviceDriver } from '../deviceDriver';
 import WasiKernel from '../kernel';
 import * as vscfs from '../vscodeFileSystemDriver';
-import { DeviceWasiService } from '../service';
+import { DeviceWasiService } from '../preview1/service';
 
 
 export type WorkspaceContent = {

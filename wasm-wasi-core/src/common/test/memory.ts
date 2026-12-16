@@ -5,7 +5,7 @@
 
 import { ptr } from '../baseTypes';
 import RAL from '../ral';
-import { Errno, WasiError } from '../wasi';
+import { Errno, WasiError } from '../preview1/wasi';
 
 export namespace wasi {
 	export type Uint32 = { readonly $ptr: ptr; value: number };
