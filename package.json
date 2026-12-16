@@ -41,7 +41,7 @@
 		"path-browserify": "^1.0.1",
 		"@vscode/test-electron": "^3.1.0",
 		"@vscode/test-web": "^0.0.81",
-		"glob": "^13.0.6"
+		"glob": "^15.0.0"
 	},
 	"scripts": {
 		"postinstall": "node ./build/bin/all.js install && npx playwright install -- chromium",
