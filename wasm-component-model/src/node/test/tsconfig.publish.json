@@ -34,6 +34,9 @@
         },
         {
             "path": "../../common/test/tsconfig.publish.json"
+        },
+        {
+            "path": "../../tools/tsconfig.publish.json"
         }
     ]
 }

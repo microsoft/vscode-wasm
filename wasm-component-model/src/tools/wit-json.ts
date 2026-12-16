@@ -72,15 +72,23 @@ export namespace Interface {
 	}
 }
 
-export type Callable = Func | Method | StaticMethod | Constructor;
+export type Callable = Func | Method | StaticMethod | Constructor | AsyncFunc | AsyncMethod | AsyncStaticMethod;
 export namespace Callable {
 	export function isFunction(value: Callable): value is Func {
 		const candidate = value as Func;
 		return candidate.kind === 'freestanding';
 	}
+	export function isAsyncFunction(value: Callable): value is AsyncFunc {
+		const candidate = value as AsyncFunc;
+		return candidate.kind === 'async-freestanding';
+	}
 	export function isStaticMethod(value: Callable): value is StaticMethod {
 		const candidate = value as StaticMethod;
 		return typeof candidate.kind === 'object' && typeof candidate.kind.static === 'number';
+	}
+	export function isAsyncStaticMethod(value: Callable): value is AsyncStaticMethod {
+		const candidate = value as AsyncStaticMethod;
+		return typeof candidate.kind === 'object' && typeof candidate.kind['async-static'] === 'number';
 	}
 	export function isConstructor(value: Callable): value is Constructor {
 		const candidate = value as Constructor;
@@ -90,16 +98,27 @@ export namespace Callable {
 		const candidate = value as Method;
 		return typeof candidate.kind === 'object' && typeof candidate.kind.method === 'number';
 	}
-	export function is(value: any): value is Callable {
-		return isFunction(value) || isStaticMethod(value) || isConstructor(value) || isMethod(value);
+	export function isAsyncMethod(value: Callable): value is AsyncMethod {
+		const candidate = value as AsyncMethod;
+		return typeof candidate.kind === 'object' && typeof candidate.kind['async-method'] === 'number';
 	}
-	export function containingType(value: Method | StaticMethod | Constructor): number {
+	export function isAsync(value: Callable): boolean {
+		return isAsyncFunction(value) || isAsyncMethod(value) || isAsyncStaticMethod(value);
+	}
+	export function is(value: any): value is Callable {
+		return isFunction(value) || isAsyncFunction(value) || isStaticMethod(value) || isAsyncStaticMethod(value) || isConstructor(value) || isMethod(value) || isAsyncMethod(value);
+	}
+	export function containingType(value: Method | StaticMethod | Constructor | AsyncMethod | AsyncStaticMethod): number {
 		if (isMethod(value)) {
 			return value.kind.method;
 		} else if (isStaticMethod(value)) {
 			return value.kind.static;
 		} else if (isConstructor(value)) {
 			return value.kind.constructor;
+		} else if (isAsyncMethod(value)) {
+			return value.kind['async-method'];
+		} else if (isAsyncStaticMethod(value)) {
+			return value.kind['async-static'];
 		}
 		throw new Error(`Unknown callable kind ${JSON.stringify(value)}`);
 	}
@@ -116,9 +135,19 @@ export interface Func extends AbstractCallable {
 	kind: 'freestanding';
 }
 
+export interface AsyncFunc extends AbstractCallable {
+	kind: 'async-freestanding';
+}
+
 export interface StaticMethod extends AbstractCallable {
 	kind: {
 		static: number;
+	};
+}
+
+export interface AsyncStaticMethod extends AbstractCallable {
+	kind: {
+		'async-static': number;
 	};
 }
 
@@ -134,7 +163,13 @@ export interface Method extends AbstractCallable {
 	};
 }
 
-export type Type = BaseType | ReferenceType | ListType | OptionType | TupleType | ResultType | RecordType | EnumType | FlagsType | VariantType | ResourceType | BorrowHandleType | OwnHandleType;
+export interface AsyncMethod extends AbstractCallable {
+	kind: {
+		'async-method': number;
+	};
+}
+
+export type Type = BaseType | ReferenceType | ListType | OptionType | TupleType | ResultType | RecordType | EnumType | FlagsType | VariantType | ResourceType | BorrowHandleType | OwnHandleType | FutureType | StreamType;
 export namespace Type {
 	export function isBaseType(type: Type): type is BaseType {
 		return TypeKind.isBase(type.kind);
@@ -175,11 +210,17 @@ export namespace Type {
 	export function isOwnHandleType(type: Type): type is OwnHandleType {
 		return TypeKind.isOwnHandle(type.kind);
 	}
+	export function isFutureType(type: Type): type is FutureType {
+		return TypeKind.isFuture(type.kind);
+	}
+	export function isStreamType(type: Type): type is StreamType {
+		return TypeKind.isStream(type.kind);
+	}
 	export function hasName(type: Type): type is Type & { name: string } {
 		return typeof type.name === 'string';
 	}
 	export function is(value: any): value is Type {
-		return isBaseType(value) || isReferenceType(value) || isListType(value) || isOptionType(value) || isTupleType(value) || isResultType(value) || isRecordType(value) || isEnumType(value) || isFlagsType(value) || isVariantType(value) || isResourceType(value) || isBorrowHandleType(value) || isOwnHandleType(value);
+		return isBaseType(value) || isReferenceType(value) || isListType(value) || isOptionType(value) || isTupleType(value) || isResultType(value) || isRecordType(value) || isEnumType(value) || isFlagsType(value) || isVariantType(value) || isResourceType(value) || isBorrowHandleType(value) || isOwnHandleType(value) || isFutureType(value) || isStreamType(value);
 	}
 }
 
@@ -237,6 +278,14 @@ export interface OwnHandleType extends AbstractType {
 	kind: OwnHandleKind;
 }
 
+export interface FutureType extends AbstractType {
+	kind: FutureKind;
+}
+
+export interface StreamType extends AbstractType {
+	kind: StreamKind;
+}
+
 export interface ResourceType extends AbstractType {
 	kind: 'resource';
 }
@@ -264,7 +313,7 @@ export enum OwnerKind {
 	Interface = 'interface',
 }
 
-export type TypeKind = TypeObject | RecordKind | VariantKind | EnumKind | FlagsKind | TupleKind | ListKind | OptionKind | BorrowHandleKind | OwnHandleKind | ResultKind | BaseKind | ReferenceKind | 'resource';
+export type TypeKind = TypeObject | RecordKind | VariantKind | EnumKind | FlagsKind | TupleKind | ListKind | OptionKind | BorrowHandleKind | OwnHandleKind | ResultKind | BaseKind | ReferenceKind | FutureKind | StreamKind | 'resource';
 export namespace TypeKind {
 	export function isBase(kind: TypeKind): kind is BaseKind {
 		return typeof (kind as BaseKind).type === 'string';
@@ -317,6 +366,14 @@ export namespace TypeKind {
 	export function isOwnHandle(kind: TypeKind): kind is OwnHandleKind {
 		const candidate = kind as OwnHandleKind;
 		return typeof candidate.handle === 'object' && TypeReference.is(candidate.handle.own);
+	}
+	export function isFuture(kind: TypeKind): kind is FutureKind {
+		const candidate = kind as FutureKind;
+		return typeof candidate === 'object' && candidate !== null && 'future' in candidate;
+	}
+	export function isStream(kind: TypeKind): kind is StreamKind {
+		const candidate = kind as StreamKind;
+		return typeof candidate === 'object' && candidate !== null && 'stream' in candidate;
 	}
 	export function isResource(kind: TypeKind): kind is 'resource' {
 		return kind === 'resource';
@@ -408,6 +465,14 @@ export interface OwnHandleKind {
 	handle: {
 		own: TypeReference;
 	};
+}
+
+export interface FutureKind {
+	future: TypeReference | null;
+}
+
+export interface StreamKind {
+	stream: TypeReference | null;
 }
 
 export type ObjectKind = TypeObject | FuncObject | InterfaceObject;

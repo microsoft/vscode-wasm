@@ -1,0 +1,170 @@
+{
+ "worlds": [
+  {
+   "name": "calculator",
+   "imports": {
+    "interface-0": {
+     "interface": {
+      "id": 0
+     }
+    },
+    "operation": {
+     "type": 3
+    },
+    "error-code": {
+     "type": 4
+    },
+    "log": {
+     "function": {
+      "name": "log",
+      "kind": "freestanding",
+      "params": [
+       {
+        "name": "msg",
+        "type": "string"
+       }
+      ]
+     }
+    }
+   },
+   "exports": {
+    "calc": {
+     "function": {
+      "name": "calc",
+      "kind": "freestanding",
+      "params": [
+       {
+        "name": "o",
+        "type": 3
+       }
+      ],
+      "result": 5
+     }
+    }
+   },
+   "package": 0
+  }
+ ],
+ "interfaces": [
+  {
+   "name": "types",
+   "types": {
+    "operands": 0,
+    "operation": 1,
+    "error-code": 2
+   },
+   "functions": {},
+   "package": 0
+  }
+ ],
+ "types": [
+  {
+   "name": "operands",
+   "kind": {
+    "record": {
+     "fields": [
+      {
+       "name": "left",
+       "type": "u32"
+      },
+      {
+       "name": "right",
+       "type": "u32"
+      }
+     ]
+    }
+   },
+   "owner": {
+    "interface": 0
+   }
+  },
+  {
+   "name": "operation",
+   "kind": {
+    "variant": {
+     "cases": [
+      {
+       "name": "add",
+       "type": 0
+      },
+      {
+       "name": "sub",
+       "type": 0
+      },
+      {
+       "name": "mul",
+       "type": 0
+      },
+      {
+       "name": "div",
+       "type": 0
+      }
+     ]
+    }
+   },
+   "owner": {
+    "interface": 0
+   }
+  },
+  {
+   "name": "error-code",
+   "kind": {
+    "enum": {
+     "cases": [
+      {
+       "name": "none"
+      },
+      {
+       "name": "overflow"
+      },
+      {
+       "name": "divide-by-zero"
+      }
+     ]
+    }
+   },
+   "owner": {
+    "interface": 0
+   }
+  },
+  {
+   "name": "operation",
+   "kind": {
+    "type": 1
+   },
+   "owner": {
+    "world": 0
+   }
+  },
+  {
+   "name": "error-code",
+   "kind": {
+    "type": 2
+   },
+   "owner": {
+    "world": 0
+   }
+  },
+  {
+   "name": null,
+   "kind": {
+    "result": {
+     "ok": "u32",
+     "err": 4
+    }
+   },
+   "owner": null
+  }
+ ],
+ "packages": [
+  {
+   "name": "vscode:test",
+   "interfaces": {
+    "types": 0
+   },
+   "worlds": {
+    "calculator": 0
+   }
+  }
+ ]
+}

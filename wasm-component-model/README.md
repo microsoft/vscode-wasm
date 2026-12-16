@@ -12,6 +12,17 @@ Example usages of the tool and the component model can be found here:
 
 There are also two blogs post covering VS Code's component model implementation: [Using WebAssembly for Extension Development](https://code.visualstudio.com/blogs/2024/05/08/wasm) and [Using WebAssembly for Extension Development - Part Two](https://code.visualstudio.com/blogs/2024/06/07/wasm-part2)
 
+## Async functions
+
+The `wit2ts` tool understands WIT [async functions](https://github.com/WebAssembly/component-model/blob/main/design/mvp/Explainer.md#async-functions) (freestanding, resource methods and static methods). Async functions are mapped onto TypeScript by wrapping their return type in a `Promise<T>`, so an async `func get() -> string` produces `get: () => Promise<string>` while a synchronous one stays `() => string`.
+
+The runtime implements the synchronous canonical ABI. Async functions are therefore bound like synchronous ones at the core wasm level (which is what e.g. `wit-bindgen`'s default name mangling produces) and the returned value is wrapped into a `Promise` on the host side. This means:
+
+- Async **exports** invoked through the synchronous binding return a `Promise`.
+- Async **imports** cannot be served by the synchronous binding: such imports are bound through the asynchronous (worker) binding, which awaits the host function. A synchronous bind of a world that declares async imports is rejected, and `wit2ts` only generates the asynchronous `bind` overload for such worlds so that TypeScript rejects the combination at compile time.
+
+The `future` and `stream` types are not supported by `wit2ts` itself: it does not implement the types or the runtime handle operations they require, so they are rejected with a clear error instead of producing incorrect type mappings. This is a limitation of `wit2ts`, not of the Component Model, which allows these types in both synchronous and asynchronous function signatures (their values are represented as i32 handles in either ABI).
+
 ## History
 
 1.0.0 - official release
